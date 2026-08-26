@@ -5,6 +5,7 @@
 #include "CompToolbar.h"
 #include "TimelineRuler.h"
 #include "TakeLaneComponent.h"
+#include "VocLookAndFeel.h"
 
 //==============================================================================
 class VocalCompAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -18,6 +19,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
     void compChanged() override;
@@ -28,11 +31,19 @@ private:
     void exportComp();
     void saveToMixcraft();
     void cycleTakeColour (int takeIndex);
+    void togglePreview();
+    void syncPreviewButton();
+    void zoomAround (double anchorSec, float wheelDeltaY);
+    void panTimeline (float wheelDelta);
+    void handleTimelineWheel (double anchorSec,
+                              const juce::MouseEvent& e,
+                              const juce::MouseWheelDetails& wheel);
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     VocalCompAudioProcessor& processorRef;
+    VocLookAndFeel lookAndFeel;
 
     CompToolbar toolbar;
     TimelineRuler ruler;

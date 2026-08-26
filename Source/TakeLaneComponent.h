@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "CompEngine.h"
+#include "LaneIconButton.h"
 
 class VocalCompAudioProcessor;
 
@@ -26,10 +27,14 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     std::function<void()> onMuteToggled;
     std::function<void()> onColourClicked;
     std::function<void()> onDeleteClicked;
+    std::function<void(double /*anchorSec*/, const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
+
+    static constexpr int gutterWidth = 220;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -43,11 +48,11 @@ private:
     int takeIndex = 0;
 
     std::unique_ptr<juce::AudioThumbnail> thumbnail;
-    juce::TextButton muteButton { "M" };
+    LaneIconButton muteButton { LaneIconButton::Icon::Mute, juce::Colour (0xff2a313b) };
     juce::TextButton colourButton;
-    juce::TextButton deleteButton { "×" };
-    juce::TextButton nudgeLeftButton { "-10ms" };
-    juce::TextButton nudgeRightButton { "+10ms" };
+    LaneIconButton deleteButton { LaneIconButton::Icon::Delete, juce::Colour (0xff8a3d3d) };
+    juce::TextButton nudgeLeftButton { "-10" };
+    juce::TextButton nudgeRightButton { "+10" };
     juce::TextButton resetOffsetButton { "0" };
     juce::Label nameLabel;
     juce::Label offsetLabel;

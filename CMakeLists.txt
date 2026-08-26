@@ -28,6 +28,7 @@ juce_add_plugin(VocalComp
     FORMATS VST3 Standalone
     PRODUCT_NAME "Vocal Comp"
     VST3_CATEGORIES "Fx|Tools"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon.png"
 )
 
 target_sources(VocalComp
@@ -44,6 +45,8 @@ target_sources(VocalComp
         Source/TimelineRuler.h
         Source/CompToolbar.cpp
         Source/CompToolbar.h
+        Source/LaneIconButton.h
+        Source/VocLookAndFeel.h
         Source/MixcraftBridge.h
 )
 

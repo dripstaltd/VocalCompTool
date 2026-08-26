@@ -8,6 +8,7 @@ class CompToolbar : public juce::Component
 public:
     CompToolbar();
 
+    void paint (juce::Graphics& g) override;
     void resized() override;
 
     juce::TextButton importButton { "Import Takes" };
@@ -24,5 +25,8 @@ public:
     juce::Label zoomLabel;
 
 private:
+    void stylePrimary (juce::TextButton& b, juce::Colour fill);
+    void styleSecondary (juce::TextButton& b);
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CompToolbar)
 };

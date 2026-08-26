@@ -11,10 +11,11 @@ public:
     void setVisibleRange (double startSec, double endSec);
     void setPlayheadSeconds (double seconds);
     void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     std::function<void(double /*seconds*/)> onSeek;
-
-    void mouseDown (const juce::MouseEvent& e) override;
+    std::function<void(double /*anchorSec*/, const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
 
 private:
     double viewStartSec = 0.0;

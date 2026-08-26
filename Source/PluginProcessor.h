@@ -47,9 +47,15 @@ public:
     int64_t getPlayheadSample() const noexcept { return playheadSample.load(); }
     bool isHostPlaying() const noexcept { return hostPlaying.load(); }
 
-    /** Manual preview when host is stopped (editor play button). */
+    /** Manual preview when host is stopped (editor play button / spacebar). */
     void setPreviewPlaying (bool shouldPlay);
+    void togglePreviewPlaying();
     bool isPreviewPlaying() const noexcept { return previewPlaying.load(); }
+
+    /** Cue point: preview starts here; stop returns here. Ruler click sets this. */
+    void setPreviewStartPosition (int64_t sample) noexcept;
+    int64_t getPreviewStartPosition() const noexcept { return previewStartSample.load(); }
+
     void setPreviewPosition (int64_t sample) noexcept { previewSample.store (sample); }
     int64_t getPreviewPosition() const noexcept { return previewSample.load(); }
 
@@ -73,6 +79,7 @@ private:
     std::atomic<bool> hostPlaying { false };
     std::atomic<bool> previewPlaying { false };
     std::atomic<int64_t> previewSample { 0 };
+    std::atomic<int64_t> previewStartSample { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalCompAudioProcessor)
 };

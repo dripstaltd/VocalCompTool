@@ -66,20 +66,44 @@ void VocalCompAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     {
         auto previewPos = previewSample.load();
         compEngine.render (buffer, previewPos, buffer.getNumSamples());
-        previewSample.store (previewPos + buffer.getNumSamples());
+        previewPos += buffer.getNumSamples();
+        previewSample.store (previewPos);
 
-        if (previewSample.load() >= compEngine.getLengthSamples())
+        if (previewPos >= compEngine.getLengthSamples())
+        {
             previewPlaying.store (false);
+            previewSample.store (previewStartSample.load());
+        }
     }
 }
 
 //==============================================================================
+void VocalCompAudioProcessor::setPreviewStartPosition (int64_t sample) noexcept
+{
+    sample = juce::jmax<int64_t> (0, sample);
+    previewStartSample.store (sample);
+
+    if (! previewPlaying.load())
+        previewSample.store (sample);
+}
+
 void VocalCompAudioProcessor::setPreviewPlaying (bool shouldPlay)
 {
     if (shouldPlay)
-        previewSample.store (0);
+    {
+        previewSample.store (previewStartSample.load());
+        previewPlaying.store (true);
+    }
+    else
+    {
+        previewPlaying.store (false);
+        previewSample.store (previewStartSample.load());
+    }
+}
 
-    previewPlaying.store (shouldPlay);
+void VocalCompAudioProcessor::togglePreviewPlaying()
+{
+    setPreviewPlaying (! previewPlaying.load());
 }
 
 //==============================================================================
