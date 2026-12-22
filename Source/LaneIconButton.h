@@ -19,7 +19,8 @@ public:
           icon (iconToUse),
           background (backgroundColour)
     {
-        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus (false);
+        setMouseClickGrabsKeyboardFocus (false);
     }
 
     void setIcon (Icon newIcon)
@@ -42,22 +43,20 @@ public:
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
-        auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+        auto bounds = getLocalBounds().toFloat();
         auto bg = background;
 
         if (down)
-            bg = bg.darker (0.12f);
+            bg = bg.darker (0.2f);
         else if (highlighted)
-            bg = bg.brighter (0.1f);
+            bg = bg.brighter (0.15f);
 
         g.setColour (bg);
-        g.fillRoundedRectangle (bounds, 4.0f);
+        g.fillRect (bounds);
 
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
-        g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
-
-        g.setColour (juce::Colours::white.withAlpha (0.92f));
-        drawIcon (g, bounds.reduced (5.5f), icon);
+        g.setColour (juce::Colours::white);
+        const float size = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 11.0f;
+        drawIcon (g, bounds.withSizeKeepingCentre (size, size), icon);
     }
 
 private:

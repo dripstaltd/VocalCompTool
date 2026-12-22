@@ -73,6 +73,7 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        CompSession::registerAppLocation (juce::File::getSpecialLocation (juce::File::currentExecutableFile));
         mainWindow.reset (createWindow());
 
         if (mainWindow != nullptr)
@@ -94,7 +95,12 @@ public:
     void systemRequestedQuit() override
     {
         if (mainWindow != nullptr && mainWindow->pluginHolder != nullptr)
+        {
+            if (auto* proc = dynamic_cast<VocalCompAudioProcessor*> (mainWindow->getAudioProcessor()))
+                proc->persistSession();
+
             mainWindow->pluginHolder->savePluginState();
+        }
 
         if (juce::ModalComponentManager::getInstance()->cancelAllModalComponents())
         {
@@ -127,13 +133,7 @@ private:
 
     void importCommandLineFiles (const juce::String& commandLine)
     {
-        auto files = MixcraftBridge::audioFilesFromCommandLine (commandLine);
-
-        if (files.isEmpty())
-            files = MixcraftBridge::audioFilesFromCommandLine (
-                juce::JUCEApplication::getCommandLineParameters());
-
-        if (files.isEmpty() || mainWindow == nullptr)
+        if (mainWindow == nullptr)
             return;
 
         auto* proc = dynamic_cast<VocalCompAudioProcessor*> (mainWindow->getAudioProcessor());
@@ -141,7 +141,26 @@ private:
         if (proc == nullptr)
             return;
 
-        proc->importExternalEditorFiles (files);
+        // Launched by the Vocal Comp Link plug-in
+        const auto session = MixcraftBridge::sessionFromCommandLine (commandLine);
+
+        if (session.existsAsFile())
+        {
+            if (! proc->openSession (session))
+                juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Vocal Comp",
+                                                        "Could not open session:\n" + session.getFullPathName());
+            return;
+        }
+
+        // Launched by Mixcraft's "Edit in external editor"
+        auto files = MixcraftBridge::audioFilesFromCommandLine (commandLine);
+
+        if (files.isEmpty())
+            files = MixcraftBridge::audioFilesFromCommandLine (
+                juce::JUCEApplication::getCommandLineParameters());
+
+        if (! files.isEmpty())
+            proc->importExternalEditorFiles (files);
     }
 
     juce::ApplicationProperties appProperties;

@@ -1,110 +1,82 @@
 #include "CompToolbar.h"
-#include "VocLookAndFeel.h"
-
-void CompToolbar::stylePrimary (juce::TextButton& b, juce::Colour fill)
-{
-    b.setColour (juce::TextButton::buttonColourId, fill);
-    b.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-}
-
-void CompToolbar::styleSecondary (juce::TextButton& b)
-{
-    b.setColour (juce::TextButton::buttonColourId, juce::Colour (VocLookAndFeel::bgButton));
-    b.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.92f));
-}
 
 CompToolbar::CompToolbar()
 {
-    stylePrimary (importButton, juce::Colour (VocLookAndFeel::accent));
-    stylePrimary (saveMixcraftButton, juce::Colour (VocLookAndFeel::accentWarm));
-    stylePrimary (previewButton, juce::Colour (VocLookAndFeel::accentBlue));
-
-    styleSecondary (clearCompButton);
-    styleSecondary (exportButton);
-    styleSecondary (autoAlignButton);
-    styleSecondary (resetOffsetsButton);
-
+    projectButton.setTooltip ("Open the saved Mixcraft project and choose a vocal track and backing");
+    addChildComponent (projectButton);
+    importButton.setTooltip ("Import WAV / AIFF / FLAC / MP3 takes");
+    exportButton.setTooltip ("Export the comp as a WAV, padded to song start");
+    undoButton.setTooltip ("Undo (Ctrl+Z)");
+    redoButton.setTooltip ("Redo (Ctrl+Y)");
+    snapButton.setTooltip ("Snap swipes and edges to beats (needs a tempo; hold Alt to bypass)");
+    clearCompButton.setTooltip ("Remove every comp region");
     autoAlignButton.setTooltip ("Align all takes to Take 1 using cross-correlation");
     resetOffsetsButton.setTooltip ("Clear every take offset back to 0");
-    importButton.setTooltip ("Import WAV / AIFF / FLAC / MP3 takes");
-    saveMixcraftButton.setTooltip ("Write the assembled comp back to Mixcraft");
-    previewButton.setTooltip ("Preview the current comp");
+    saveDawButton.setTooltip ("Send the assembled comp back to the DAW");
 
-    for (auto* b : { &importButton, &clearCompButton, &exportButton, &saveMixcraftButton,
-                     &autoAlignButton, &resetOffsetsButton, &previewButton })
+    snapButton.setClickingTogglesState (true);
+    snapButton.onStateChange = [this]
+    {
+        snapButton.setButtonText (snapButton.getToggleState() ? "Snap On" : "Snap Off");
+    };
+
+    saveDawButton.setColour (juce::TextButton::buttonColourId, juce::Colour (MixcraftStyle::active));
+
+    for (auto* b : std::initializer_list<juce::Button*> { &importButton, &exportButton, &undoButton, &redoButton,
+                                                          &snapButton, &clearCompButton, &autoAlignButton,
+                                                          &resetOffsetsButton, &saveDawButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (b);
     }
-
-    crossfadeLabel.setText ("Crossfade", juce::dontSendNotification);
-    crossfadeLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.55f));
-    crossfadeLabel.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (crossfadeLabel);
-
-    crossfadeSlider.setRange (0.0, 40.0, 1.0);
-    crossfadeSlider.setValue (3.0);
-    crossfadeSlider.setTextValueSuffix (" ms");
-    crossfadeSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
-    crossfadeSlider.setColour (juce::Slider::thumbColourId, juce::Colour (VocLookAndFeel::accent));
-    crossfadeSlider.setColour (juce::Slider::trackColourId, juce::Colour (VocLookAndFeel::accent).withAlpha (0.85f));
-    addAndMakeVisible (crossfadeSlider);
-
-    zoomLabel.setText ("Zoom", juce::dontSendNotification);
-    zoomLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.55f));
-    zoomLabel.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (zoomLabel);
-
-    zoomSlider.setRange (2.0, 120.0, 0.1);
-    zoomSlider.setSkewFactorFromMidPoint (20.0);
-    zoomSlider.setValue (30.0);
-    zoomSlider.setTextValueSuffix (" s");
-    zoomSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
-    zoomSlider.setColour (juce::Slider::thumbColourId, juce::Colour (0xffd4b45a));
-    zoomSlider.setColour (juce::Slider::trackColourId, juce::Colour (0xffd4b45a).withAlpha (0.75f));
-    addAndMakeVisible (zoomSlider);
-
-    statusLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.45f));
-    statusLabel.setJustificationType (juce::Justification::centredRight);
-    statusLabel.setFont (juce::FontOptions (12.0f));
-    addAndMakeVisible (statusLabel);
 }
 
 void CompToolbar::paint (juce::Graphics& g)
 {
-    g.setColour (juce::Colour (VocLookAndFeel::bgPanel));
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    g.fillAll (juce::Colour (MixcraftStyle::toolbar));
 
-    g.setColour (juce::Colours::white.withAlpha (0.04f));
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8.0f, 1.0f);
+    // Separators between button groups
+    g.setColour (juce::Colour (MixcraftStyle::control));
+
+    for (auto* after : { (juce::Component*) &exportButton, (juce::Component*) &redoButton })
+        g.fillRect (after->getRight() + 4, 7, 1, getHeight() - 14);
+
+    // Wordmark in the spot where Mixcraft shows its logo
+    auto logo = getLocalBounds().removeFromRight (logoWidth).reduced (10, 0).toFloat();
+    const auto font = juce::Font (juce::FontOptions ("Segoe UI", 21.0f, juce::Font::bold | juce::Font::italic));
+    g.setFont (font);
+
+    juce::GlyphArrangement vocal;
+    vocal.addLineOfText (font, "VOCAL", 0.0f, 0.0f);
+    const float vocalWidth = vocal.getBoundingBox (0, -1, true).getWidth();
+
+    g.setColour (juce::Colours::white);
+    g.drawText ("VOCAL", logo.withWidth (vocalWidth + 2.0f), juce::Justification::centredLeft, false);
+    g.setColour (juce::Colour (0xff7ac143));
+    g.drawText ("COMP", logo.withTrimmedLeft (vocalWidth + 4.0f), juce::Justification::centredLeft, false);
 }
 
 void CompToolbar::resized()
 {
-    auto area = getLocalBounds().reduced (10, 8);
-    auto row1 = area.removeFromTop (28);
-    area.removeFromTop (6);
-    auto row2 = area.removeFromTop (28);
+    auto row = getLocalBounds().reduced (6, 4);
+    row.removeFromRight (rightReserved);
 
-    const int gap = 6;
-    auto place = [&gap] (juce::Rectangle<int>& row, juce::Component& c, int w)
+    auto place = [&row] (juce::Component& c, int w, int gapAfter)
     {
         c.setBounds (row.removeFromLeft (w));
-        row.removeFromLeft (gap);
+        row.removeFromLeft (gapAfter);
     };
 
-    place (row1, importButton, 100);
-    place (row1, clearCompButton, 88);
-    place (row1, exportButton, 92);
-    place (row1, saveMixcraftButton, 120);
-    place (row1, previewButton, 78);
-    statusLabel.setBounds (row1);
-
-    place (row2, autoAlignButton, 96);
-    place (row2, resetOffsetsButton, 104);
-    place (row2, crossfadeLabel, 68);
-    place (row2, crossfadeSlider, 150);
-    place (row2, zoomLabel, 40);
-    place (row2, zoomSlider, 150);
+    if (projectButton.isVisible())
+        place (projectButton, 92, 6);
+    place (importButton, 28, 2);
+    place (exportButton, 28, 10);
+    place (undoButton, 28, 2);
+    place (redoButton, 28, 12);
+    place (snapButton, 92, 6);
+    place (clearCompButton, 92, 6);
+    place (autoAlignButton, 92, 6);
+    place (resetOffsetsButton, 104, 6);
+    place (saveDawButton, 104, 0);
 }

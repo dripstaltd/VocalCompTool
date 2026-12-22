@@ -1,6 +1,13 @@
 #include "CompEngine.h"
+#include <map>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+namespace
+{
+    constexpr int64_t minRegionLength = 64;
+}
 
 //==============================================================================
 CompEngine::CompEngine()
@@ -10,69 +17,195 @@ CompEngine::CompEngine()
 
 juce::Colour CompEngine::laneColour (int index) noexcept
 {
+    // Mixcraft track colours; MixcraftStyle::clipColours has the matching clip body shades
     static const juce::Colour colours[numLaneColours] = {
-        juce::Colour (0xff4fc3f7), // sky
-        juce::Colour (0xffff8a65), // coral
-        juce::Colour (0xff81c784), // green
-        juce::Colour (0xffffd54f), // amber
-        juce::Colour (0xffce93d8), // lilac
-        juce::Colour (0xff4db6ac), // teal
-        juce::Colour (0xffef9a9a), // rose
-        juce::Colour (0xff90caf9)  // blue
+        juce::Colour (0xffeebb11), // yellow
+        juce::Colour (0xff218142), // green
+        juce::Colour (0xff2a6fd0), // blue
+        juce::Colour (0xff7d2a8f), // purple
+        juce::Colour (0xffc0392b), // red
+        juce::Colour (0xffe07020), // orange
+        juce::Colour (0xff16a08a), // teal
+        juce::Colour (0xffd04a88)  // pink
     };
 
     return colours[juce::jlimit (0, numLaneColours - 1, index % numLaneColours)];
 }
 
 //==============================================================================
-bool CompEngine::importTake (const juce::File& file, double targetSampleRate)
+bool CompEngine::readAudioFile (const juce::File& file, double targetSampleRate, bool mixToMono,
+                                juce::AudioBuffer<float>& dest, double& sourceRate, int64_t& timeRef)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
 
-    if (reader == nullptr)
+    if (reader == nullptr || reader->lengthInSamples <= 0)
         return false;
 
-    Take take;
-    take.name = file.getFileNameWithoutExtension();
-    take.file = file;
-    take.colour = laneColour ((int) takes.size());
-    take.sourceSampleRate = reader->sampleRate;
+    sourceRate = reader->sampleRate;
+    const double workRate = targetSampleRate > 0.0 ? targetSampleRate : sourceRate;
+    const double toWork = workRate / sourceRate;
+
+    timeRef = -1;
+    const auto& meta = reader->metadataValues;
+
+    if (meta.containsKey (juce::WavAudioFormat::bwavTimeReference))
+    {
+        const auto tr = meta[juce::WavAudioFormat::bwavTimeReference].getLargeIntValue();
+
+        if (tr >= 0)
+            timeRef = (int64_t) std::llround ((double) tr * toWork);
+    }
 
     const auto numSourceSamples = (int) reader->lengthInSamples;
-    const int numChannels = (int) reader->numChannels;
+    const int numSourceChannels = (int) juce::jmax (1u, reader->numChannels);
 
-    juce::AudioBuffer<float> source ((int) juce::jmax (1, numChannels), numSourceSamples);
-    reader->read (&source, 0, numSourceSamples, 0, true, true);
+    juce::AudioBuffer<float> source (numSourceChannels, numSourceSamples);
+    if (! reader->read (&source, 0, numSourceSamples, 0, true, true)) return false;
 
-    // Mix down to mono for comping, then resample to host rate if needed
-    juce::AudioBuffer<float> mono (1, numSourceSamples);
-    mono.clear();
+    const int outChannels = mixToMono ? 1 : 2;
+    juce::AudioBuffer<float> mixed (outChannels, numSourceSamples);
+    mixed.clear();
 
-    for (int ch = 0; ch < source.getNumChannels(); ++ch)
-        mono.addFrom (0, 0, source, ch, 0, numSourceSamples,
-                      1.0f / (float) source.getNumChannels());
-
-    if (targetSampleRate > 0.0 && std::abs (targetSampleRate - take.sourceSampleRate) > 1.0)
+    if (mixToMono)
     {
-        const double ratio = take.sourceSampleRate / targetSampleRate;
-        const int destLen = juce::jmax (1, (int) std::llround ((double) numSourceSamples / ratio));
-
-        take.audio.setSize (1, destLen);
-        take.audio.clear();
-
-        juce::LagrangeInterpolator interpolator;
-        interpolator.process (ratio,
-                              mono.getReadPointer (0),
-                              take.audio.getWritePointer (0),
-                              destLen);
+        for (int ch = 0; ch < numSourceChannels; ++ch)
+            mixed.addFrom (0, 0, source, ch, 0, numSourceSamples, 1.0f / (float) numSourceChannels);
     }
     else
     {
-        take.audio = std::move (mono);
+        mixed.copyFrom (0, 0, source, 0, 0, numSourceSamples);
+        mixed.copyFrom (1, 0, source, juce::jmin (1, numSourceChannels - 1), 0, numSourceSamples);
     }
 
-    sampleRate = targetSampleRate > 0.0 ? targetSampleRate : take.sourceSampleRate;
-    takes.push_back (std::move (take));
+    if (std::abs (workRate - sourceRate) > 1.0)
+    {
+        const double ratio = sourceRate / workRate;
+        const int destLen = juce::jmax (1, (int) std::llround ((double) numSourceSamples / ratio));
+        dest.setSize (outChannels, destLen);
+        dest.clear();
+
+        for (int ch = 0; ch < outChannels; ++ch)
+        {
+            juce::LagrangeInterpolator interpolator;
+            interpolator.process (ratio, mixed.getReadPointer (ch), dest.getWritePointer (ch), destLen);
+        }
+    }
+    else
+    {
+        dest = std::move (mixed);
+    }
+
+    return true;
+}
+
+// Each lane stores its clip recipe in the plug-in state. Reopening the song
+// needs only the original recordings, even if the .mx9 has since changed.
+bool CompEngine::assembleLane (const juce::ValueTree& lane, double rate, bool mono,
+                               juce::AudioBuffer<float>& audio)
+{
+    auto samples = [rate] (double ms) { return std::llround (ms * rate / 1000.0); };
+    int length = 0;
+    for (const auto& clip : lane)
+    {
+        const double start = clip["startMs"], duration = clip["lengthMs"], trim = clip["offsetMs"];
+        if (! MixcraftProject::detail::isSaneTime (start) || ! MixcraftProject::detail::isSaneTime (duration)
+            || ! MixcraftProject::detail::isSaneTime (trim) || samples (start + duration) > 0x1fffffff)
+            return false;
+        length = juce::jmax (length, (int) (samples (start) + samples (duration)));
+    }
+    if (length <= 0) return false;
+    audio.setSize (mono ? 1 : 2, length);
+    audio.clear();
+    for (const auto& clip : lane)
+    {
+        juce::AudioBuffer<float> decoded;
+        double sourceRate = 0;
+        int64_t ref = -1;
+        if (! readAudioFile (juce::File (clip["path"].toString()), rate, mono, decoded, sourceRate, ref))
+            return false;
+        const auto skip = samples (clip["offsetMs"]);
+        if (skip >= decoded.getNumSamples()) return false;
+        const int count = (int) std::min (samples (clip["lengthMs"]), decoded.getNumSamples() - skip);
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            audio.addFrom (ch, (int) samples (clip["startMs"]), decoded, ch, (int) skip, count);
+    }
+    return true;
+}
+
+juce::Result CompEngine::importMixcraftTracks (const std::vector<MixcraftProject::Clip>& clips,
+                                               int vocalTrack, int backingTrack, double rate)
+{
+    if (vocalTrack == backingTrack || rate <= 0)
+        return juce::Result::fail ("Choose separate vocal and backing tracks.");
+
+    std::map<int, Take> lanes;
+    BackingTrack reference;
+    for (const auto& c : clips)
+    {
+        if ((c.track != vocalTrack && c.track != backingTrack) || c.lengthMs <= 0) continue;
+        if (! c.file.existsAsFile()) return juce::Result::fail ("Missing audio file: " + c.file.getFullPathName());
+        auto& lane = c.track == backingTrack ? reference.arrangement : lanes[c.lane].arrangement;
+        if (! lane.isValid()) lane = juce::ValueTree ("LANE");
+        juce::ValueTree item ("CLIP");
+        item.setProperty ("path", c.file.getFullPathName(), nullptr);
+        item.setProperty ("startMs", c.startMs, nullptr);
+        item.setProperty ("offsetMs", c.offsetMs, nullptr);
+        item.setProperty ("lengthMs", c.lengthMs, nullptr);
+        lane.appendChild (item, nullptr);
+
+        if (c.track == backingTrack)
+            reference.file = c.file;
+        else
+        {
+            auto& t = lanes[c.lane];
+            t.name = c.trackName + " " + juce::String (c.lane + 1);
+            t.file = c.file;
+            t.colour = laneColour (0);
+            t.sourceSampleRate = rate;
+        }
+    }
+
+    if (lanes.empty() || ! assembleLane (reference.arrangement, rate, false, reference.audio))
+        return juce::Result::fail ("Check the backing and vocal track choices and source files.");
+
+    std::vector<Take> prepared;
+    for (auto& entry : lanes)
+    {
+        auto& t = entry.second;
+        if (! assembleLane (t.arrangement, rate, true, t.audio))
+            return juce::Result::fail ("Cannot read lane " + t.name);
+        prepared.push_back (std::move (t));
+    }
+    {
+        const juce::ScopedLock sl (renderLock);
+        takes.swap (prepared);
+        backing = std::move (reference);
+        sampleRate = rate;
+        songOffsetSamples.store (0);
+        regions.clear();
+        clearHistory();
+    }
+    notifyChanged();
+    return juce::Result::ok();
+}
+
+bool CompEngine::importTake (const juce::File& file, double targetSampleRate)
+{
+    Take take;
+    take.name = file.getFileNameWithoutExtension();
+    take.file = file;
+    take.colour = laneColour (0);   // lanes of one Mixcraft track share its colour
+
+    if (! readAudioFile (file, targetSampleRate, true, take.audio, take.sourceSampleRate, take.timeReference))
+        return false;
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        sampleRate = targetSampleRate > 0.0 ? targetSampleRate : take.sourceSampleRate;
+        takes.push_back (std::move (take));
+        clearHistory();
+    }
+
     notifyChanged();
     return true;
 }
@@ -82,31 +215,70 @@ void CompEngine::removeTake (int index)
     if (! juce::isPositiveAndBelow (index, (int) takes.size()))
         return;
 
-    takes.erase (takes.begin() + index);
-
-    // Drop regions that referenced the removed take; shift higher indices down
-    std::vector<CompRegion> kept;
-    kept.reserve (regions.size());
-
-    for (auto r : regions)
     {
-        if (r.takeIndex == index)
-            continue;
+        const juce::ScopedLock sl (renderLock);
+        takes.erase (takes.begin() + index);
 
-        if (r.takeIndex > index)
-            --r.takeIndex;
+        // Drop regions that referenced the removed take; shift higher indices down
+        std::vector<CompRegion> kept;
+        kept.reserve (regions.size());
 
-        kept.push_back (r);
+        for (auto r : regions)
+        {
+            if (r.takeIndex == index)
+                continue;
+
+            if (r.takeIndex > index)
+                --r.takeIndex;
+
+            kept.push_back (r);
+        }
+
+        regions = std::move (kept);
+        clearHistory();
     }
 
-    regions = std::move (kept);
+    notifyChanged();
+}
+
+void CompEngine::reorderTakes (const std::vector<int>& order)
+{
+    if (order.size() != takes.size() || ! regions.empty())
+        return;
+
+    std::vector<bool> used (takes.size(), false);
+
+    for (const auto i : order)
+    {
+        if (! juce::isPositiveAndBelow (i, (int) takes.size()) || used[(size_t) i])
+            return;
+
+        used[(size_t) i] = true;
+    }
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        std::vector<Take> sorted;
+        sorted.reserve (takes.size());
+
+        for (const auto i : order)
+            sorted.push_back (std::move (takes[(size_t) i]));
+
+        takes = std::move (sorted);
+    }
+
     notifyChanged();
 }
 
 void CompEngine::clearTakes()
 {
-    takes.clear();
-    regions.clear();
+    {
+        const juce::ScopedLock sl (renderLock);
+        takes.clear();
+        regions.clear();
+        clearHistory();
+    }
+
     notifyChanged();
 }
 
@@ -133,6 +305,7 @@ void CompEngine::setTakeMuted (int index, bool muted)
 {
     if (auto* t = getTake (index))
     {
+        pushUndo();
         t->muted = muted;
         notifyChanged();
     }
@@ -151,6 +324,7 @@ void CompEngine::setTakeOffsetSamples (int index, int64_t offsetSamples)
 {
     if (auto* t = getTake (index))
     {
+        pushUndo();
         t->offsetSamples = offsetSamples;
         notifyChanged();
     }
@@ -160,8 +334,8 @@ void CompEngine::nudgeTakeOffsetMs (int index, double deltaMs)
 {
     if (auto* t = getTake (index))
     {
-        const auto delta = (int64_t) std::llround (deltaMs * 0.001 * sampleRate);
-        t->offsetSamples += delta;
+        pushUndo();
+        t->offsetSamples += (int64_t) std::llround (deltaMs * 0.001 * sampleRate);
         notifyChanged();
     }
 }
@@ -173,19 +347,18 @@ void CompEngine::resetTakeOffset (int index)
 
 void CompEngine::resetAllOffsets()
 {
-    bool any = false;
+    const bool any = std::any_of (takes.begin(), takes.end(),
+                                  [] (const Take& t) { return t.offsetSamples != 0; });
+
+    if (! any)
+        return;
+
+    pushUndo();
 
     for (auto& t : takes)
-    {
-        if (t.offsetSamples != 0)
-        {
-            t.offsetSamples = 0;
-            any = true;
-        }
-    }
+        t.offsetSamples = 0;
 
-    if (any)
-        notifyChanged();
+    notifyChanged();
 }
 
 int64_t CompEngine::findAlignmentLag (const Take& reference, const Take& other, double sr)
@@ -272,6 +445,7 @@ int CompEngine::autoAlignTakes (int referenceIndex)
     if (! juce::isPositiveAndBelow (referenceIndex, (int) takes.size()))
         return 0;
 
+    const auto before = makeSnapshot();
     const auto& reference = takes[(size_t) referenceIndex];
     int adjusted = 0;
 
@@ -292,9 +466,133 @@ int CompEngine::autoAlignTakes (int referenceIndex)
     }
 
     if (adjusted > 0)
+    {
+        undoStack.push_back (before);
+        redoStack.clear();
         notifyChanged();
+    }
 
     return adjusted;
+}
+
+bool CompEngine::applyTimestampAlignment()
+{
+    if (takes.empty() || ! regions.empty())
+        return false;
+
+    int64_t earliest = std::numeric_limits<int64_t>::max();
+
+    for (const auto& t : takes)
+    {
+        if (t.timeReference < 0)
+            return false;
+
+        earliest = juce::jmin (earliest, t.timeReference);
+    }
+
+    for (auto& t : takes)
+        t.offsetSamples = t.timeReference - earliest;
+
+    songOffsetSamples.store (earliest);
+    notifyChanged();
+    return true;
+}
+
+void CompEngine::placeTakes (const std::vector<int64_t>& takeOffsets, int64_t songOffset)
+{
+    if (takeOffsets.size() != takes.size())
+        return;
+
+    {
+        const juce::ScopedLock sl (renderLock);
+
+        for (size_t i = 0; i < takes.size(); ++i)
+            takes[i].offsetSamples = takeOffsets[i];
+    }
+
+    songOffsetSamples.store (songOffset);
+    notifyChanged();
+}
+
+//==============================================================================
+bool CompEngine::loadBacking (const juce::File& file, double targetSampleRate)
+{
+    juce::AudioBuffer<float> audio;
+    double sourceRate = 0.0;
+    int64_t timeRef = -1;
+
+    if (! readAudioFile (file, targetSampleRate > 0.0 ? targetSampleRate : sampleRate, false,
+                         audio, sourceRate, timeRef))
+        return false;
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        backing.arrangement = {};
+        backing.file = file;
+        backing.audio = std::move (audio);
+    }
+
+    notifyChanged();
+    return true;
+}
+
+void CompEngine::clearBacking()
+{
+    {
+        const juce::ScopedLock sl (renderLock);
+        backing.arrangement = {};
+        backing.file = juce::File{};
+        backing.audio.setSize (2, 0);
+    }
+
+    notifyChanged();
+}
+
+void CompEngine::setBackingGain (float gain) noexcept
+{
+    backing.gain = juce::jlimit (0.0f, 2.0f, gain);
+}
+
+void CompEngine::setBackingMuted (bool muted) noexcept
+{
+    backing.muted = muted;
+    notifyChanged();
+}
+
+void CompEngine::setSongOffsetSamples (int64_t samples)
+{
+    songOffsetSamples.store (samples);
+    notifyChanged();
+}
+
+void CompEngine::nudgeSongOffsetMs (double deltaMs)
+{
+    setSongOffsetSamples (songOffsetSamples.load() + (int64_t) std::llround (deltaMs * 0.001 * sampleRate));
+}
+
+//==============================================================================
+void CompEngine::setTempo (double newBpm, int numerator)
+{
+    bpm = newBpm > 0.0 ? juce::jlimit (20.0, 400.0, newBpm) : 0.0;
+    timeSigNumerator = juce::jlimit (1, 32, numerator);
+    notifyChanged();
+}
+
+double CompEngine::getBeatLengthSamples() const noexcept
+{
+    return bpm > 0.0 ? sampleRate * 60.0 / bpm : 0.0;
+}
+
+int64_t CompEngine::snapToBeat (int64_t sample) const noexcept
+{
+    const double beat = getBeatLengthSamples();
+
+    if (beat <= 0.0)
+        return sample;
+
+    const auto offset = songOffsetSamples.load();
+    const double songPos = (double) (sample + offset);
+    return (int64_t) std::llround (std::round (songPos / beat) * beat) - offset;
 }
 
 //==============================================================================
@@ -308,6 +606,8 @@ void CompEngine::swipeSelect (int takeIndex, int64_t startSample, int64_t endSam
 
     startSample = juce::jmax<int64_t> (0, startSample);
     endSample   = juce::jmax (startSample + 1, endSample);
+
+    pushUndo();
 
     std::vector<CompRegion> next;
     next.reserve (regions.size() + 1);
@@ -331,14 +631,28 @@ void CompEngine::swipeSelect (int takeIndex, int64_t startSample, int64_t endSam
     }
 
     next.push_back ({ takeIndex, startSample, endSample });
-    regions = std::move (next);
-    sortAndMergeRegions();
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        regions = std::move (next);
+        sortAndMergeRegions();
+    }
+
     notifyChanged();
 }
 
 void CompEngine::clearRegions()
 {
-    regions.clear();
+    if (regions.empty())
+        return;
+
+    pushUndo();
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        regions.clear();
+    }
+
     notifyChanged();
 }
 
@@ -347,7 +661,13 @@ void CompEngine::removeRegion (int index)
     if (! juce::isPositiveAndBelow (index, (int) regions.size()))
         return;
 
-    regions.erase (regions.begin() + index);
+    pushUndo();
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        regions.erase (regions.begin() + index);
+    }
+
     notifyChanged();
 }
 
@@ -357,13 +677,97 @@ CompRegion CompEngine::getRegion (int index) const
     return regions[(size_t) index];
 }
 
-int CompEngine::getActiveTakeAt (int64_t sample) const noexcept
+int CompEngine::getRegionIndexAt (int64_t sample) const noexcept
 {
-    for (const auto& r : regions)
-        if (sample >= r.startSample && sample < r.endSample)
-            return r.takeIndex;
+    for (size_t i = 0; i < regions.size(); ++i)
+        if (sample >= regions[i].startSample && sample < regions[i].endSample)
+            return (int) i;
 
     return -1;
+}
+
+int CompEngine::getActiveTakeAt (int64_t sample) const noexcept
+{
+    const int i = getRegionIndexAt (sample);
+    return i >= 0 ? regions[(size_t) i].takeIndex : -1;
+}
+
+bool CompEngine::assignTakeAt (int64_t sample, int takeIndex)
+{
+    const int ri = getRegionIndexAt (sample);
+
+    if (ri < 0 || ! juce::isPositiveAndBelow (takeIndex, (int) takes.size())
+        || regions[(size_t) ri].takeIndex == takeIndex)
+        return false;
+
+    pushUndo();
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        regions[(size_t) ri].takeIndex = takeIndex;
+        sortAndMergeRegions();
+    }
+
+    notifyChanged();
+    return true;
+}
+
+bool CompEngine::stepTakeAt (int64_t sample, int direction)
+{
+    const int ri = getRegionIndexAt (sample);
+    const int n = (int) takes.size();
+
+    if (ri < 0 || n < 2)
+        return false;
+
+    const int next = ((regions[(size_t) ri].takeIndex + direction) % n + n) % n;
+    return assignTakeAt (sample, next);
+}
+
+void CompEngine::beginEdgeDrag()
+{
+    pushUndo();
+}
+
+void CompEngine::moveRegionEdge (int regionIndex, bool startEdge, int64_t newSample)
+{
+    if (! juce::isPositiveAndBelow (regionIndex, (int) regions.size()))
+        return;
+
+    {
+        const juce::ScopedLock sl (renderLock);
+        auto& r = regions[(size_t) regionIndex];
+
+        if (startEdge)
+        {
+            CompRegion* prev = regionIndex > 0 ? &regions[(size_t) regionIndex - 1] : nullptr;
+            const bool abutting = prev != nullptr && prev->endSample == r.startSample;
+            const int64_t lo = abutting ? prev->startSample + minRegionLength
+                                        : (prev != nullptr ? prev->endSample : 0);
+            newSample = juce::jlimit (lo, r.endSample - minRegionLength, newSample);
+
+            if (abutting)
+                prev->endSample = newSample;
+
+            r.startSample = newSample;
+        }
+        else
+        {
+            CompRegion* next = regionIndex + 1 < (int) regions.size() ? &regions[(size_t) regionIndex + 1] : nullptr;
+            const bool abutting = next != nullptr && next->startSample == r.endSample;
+            const int64_t hi = abutting ? next->endSample - minRegionLength
+                                        : (next != nullptr ? next->startSample
+                                                           : std::numeric_limits<int64_t>::max() / 2);
+            newSample = juce::jlimit (r.startSample + minRegionLength, hi, newSample);
+
+            if (abutting)
+                next->startSample = newSample;
+
+            r.endSample = newSample;
+        }
+    }
+
+    notifyChanged();
 }
 
 void CompEngine::sortAndMergeRegions()
@@ -396,6 +800,74 @@ void CompEngine::sortAndMergeRegions()
 }
 
 //==============================================================================
+CompEngine::Snapshot CompEngine::makeSnapshot() const
+{
+    Snapshot s;
+    s.regions = regions;
+
+    for (const auto& t : takes)
+    {
+        s.offsets.push_back (t.offsetSamples);
+        s.muted.push_back (t.muted);
+    }
+
+    return s;
+}
+
+void CompEngine::restoreSnapshot (const Snapshot& s)
+{
+    const juce::ScopedLock sl (renderLock);
+    regions = s.regions;
+
+    if (s.offsets.size() == takes.size())
+    {
+        for (size_t i = 0; i < takes.size(); ++i)
+        {
+            takes[i].offsetSamples = s.offsets[i];
+            takes[i].muted = s.muted[i];
+        }
+    }
+}
+
+void CompEngine::pushUndo()
+{
+    undoStack.push_back (makeSnapshot());
+
+    if (undoStack.size() > maxUndoSteps)
+        undoStack.erase (undoStack.begin());
+
+    redoStack.clear();
+}
+
+void CompEngine::clearHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+}
+
+void CompEngine::undo()
+{
+    if (undoStack.empty())
+        return;
+
+    redoStack.push_back (makeSnapshot());
+    restoreSnapshot (undoStack.back());
+    undoStack.pop_back();
+    notifyChanged();
+}
+
+void CompEngine::redo()
+{
+    if (redoStack.empty())
+        return;
+
+    undoStack.push_back (makeSnapshot());
+    restoreSnapshot (redoStack.back());
+    redoStack.pop_back();
+    notifyChanged();
+}
+
+//==============================================================================
 void CompEngine::setCrossfadeSamples (int samples) noexcept
 {
     crossfadeSamples.store (juce::jlimit (0, 4096, samples));
@@ -406,10 +878,7 @@ int64_t CompEngine::getLengthSamples() const noexcept
     int64_t maxLen = 0;
 
     for (const auto& t : takes)
-    {
-        const int64_t end = (int64_t) t.audio.getNumSamples() + t.offsetSamples;
-        maxLen = juce::jmax (maxLen, end);
-    }
+        maxLen = juce::jmax (maxLen, (int64_t) t.audio.getNumSamples() + t.offsetSamples);
 
     for (const auto& r : regions)
         maxLen = juce::jmax (maxLen, r.endSample);
@@ -417,7 +886,7 @@ int64_t CompEngine::getLengthSamples() const noexcept
     return juce::jmax<int64_t> (0, maxLen);
 }
 
-float CompEngine::readTakeSample (const Take& take, int64_t timelineSample, int /*channel*/) const noexcept
+float CompEngine::readTakeSample (const Take& take, int64_t timelineSample) const noexcept
 {
     const int64_t sample = timelineSample - take.offsetSamples;
 
@@ -427,14 +896,17 @@ float CompEngine::readTakeSample (const Take& take, int64_t timelineSample, int 
     return take.audio.getSample (0, (int) sample);
 }
 
-void CompEngine::render (juce::AudioBuffer<float>& out, int64_t timelinePos, int numSamples) const
+void CompEngine::render (juce::AudioBuffer<float>& out, int64_t timelinePos, int numSamples, int outStart) const
 {
-    out.clear();
+    const juce::ScopedTryLock tl (renderLock);
+    const int outChans = out.getNumChannels();
 
-    if (takes.empty() || numSamples <= 0)
+    for (int ch = 0; ch < outChans; ++ch)
+        out.clear (ch, outStart, numSamples);
+
+    if (! tl.isLocked() || takes.empty() || numSamples <= 0)
         return;
 
-    const int outChans = out.getNumChannels();
     const int xf = crossfadeSamples.load();
 
     for (int i = 0; i < numSamples; ++i)
@@ -442,10 +914,8 @@ void CompEngine::render (juce::AudioBuffer<float>& out, int64_t timelinePos, int
         const int64_t pos = timelinePos + i;
         float sample = 0.0f;
 
-        for (size_t ri = 0; ri < regions.size(); ++ri)
+        for (const auto& r : regions)
         {
-            const auto& r = regions[ri];
-
             if (pos < r.startSample || pos >= r.endSample)
                 continue;
 
@@ -457,55 +927,122 @@ void CompEngine::render (juce::AudioBuffer<float>& out, int64_t timelinePos, int
             const int64_t intoRegion = pos - r.startSample;
             const int64_t fromEnd = r.endSample - pos;
 
-            // Fade in at region start (except first sample of entire comp if no prior)
+            // Equal-power fades at region edges
             if (xf > 0 && intoRegion < xf)
-            {
-                const float t = (float) intoRegion / (float) xf;
-                gain *= std::sin (t * juce::MathConstants<float>::halfPi); // equal-power
-            }
+                gain *= std::sin ((float) intoRegion / (float) xf * juce::MathConstants<float>::halfPi);
 
-            // Fade out at region end
             if (xf > 0 && fromEnd <= xf)
-            {
-                const float t = (float) fromEnd / (float) xf;
-                gain *= std::sin (t * juce::MathConstants<float>::halfPi);
-            }
+                gain *= std::sin ((float) fromEnd / (float) xf * juce::MathConstants<float>::halfPi);
 
-            sample = readTakeSample (*take, pos, 0) * gain;
+            sample = readTakeSample (*take, pos) * gain;
             break;
         }
 
         for (int ch = 0; ch < outChans; ++ch)
-            out.setSample (ch, i, sample);
+            out.setSample (ch, outStart + i, sample);
     }
 }
 
-bool CompEngine::exportComp (const juce::File& destFile) const
+void CompEngine::renderTake (juce::AudioBuffer<float>& out, int takeIndex, int64_t timelinePos,
+                             int numSamples, int outStart) const
 {
-    const auto length = getLengthSamples();
+    const juce::ScopedTryLock tl (renderLock);
+    const int outChans = out.getNumChannels();
+
+    for (int ch = 0; ch < outChans; ++ch)
+        out.clear (ch, outStart, numSamples);
+
+    const auto* take = tl.isLocked() ? getTake (takeIndex) : nullptr;
+
+    if (take == nullptr)
+        return;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const int64_t s = timelinePos + i - take->offsetSamples;
+
+        if (s < 0 || s >= take->audio.getNumSamples())
+            continue;
+
+        const float v = take->audio.getSample (0, (int) s);
+
+        for (int ch = 0; ch < outChans; ++ch)
+            out.setSample (ch, outStart + i, v);
+    }
+}
+
+void CompEngine::addBacking (juce::AudioBuffer<float>& out, int64_t timelinePos, int numSamples, int outStart) const
+{
+    const juce::ScopedTryLock tl (renderLock);
+
+    if (! tl.isLocked() || ! backing.isLoaded() || backing.muted)
+        return;
+
+    const int64_t len = backing.audio.getNumSamples();
+    const int64_t first = timelinePos + songOffsetSamples.load();
+    const int outChans = out.getNumChannels();
+
+    // Clip the requested window to the part that overlaps the backing audio
+    const int64_t startIdx = juce::jmax<int64_t> (0, first);
+    const int64_t endIdx = juce::jmin (len, first + numSamples);
+
+    if (endIdx <= startIdx)
+        return;
+
+    const int dest = outStart + (int) (startIdx - first);
+    const int count = (int) (endIdx - startIdx);
+
+    if (outChans == 1)
+    {
+        out.addFrom (0, dest, backing.audio, 0, (int) startIdx, count, backing.gain * 0.5f);
+        out.addFrom (0, dest, backing.audio, 1, (int) startIdx, count, backing.gain * 0.5f);
+        return;
+    }
+
+    for (int ch = 0; ch < outChans; ++ch)
+        out.addFrom (ch, dest, backing.audio, juce::jmin (ch, 1), (int) startIdx, count, backing.gain);
+}
+
+bool CompEngine::exportComp (const juce::File& destFile, int64_t timelineStart) const
+{
+    const auto endSample = getLengthSamples();
+    const auto length = endSample - timelineStart;
 
     if (length <= 0)
         return false;
 
-    juce::AudioBuffer<float> buffer (2, (int) length);
-    render (buffer, 0, (int) length);
-
+    destFile.getParentDirectory().createDirectory();
     destFile.deleteFile();
 
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::FileOutputStream> stream (new juce::FileOutputStream (destFile));
+    auto stream = std::make_unique<juce::FileOutputStream> (destFile);
 
     if (stream->failedToOpen())
         return false;
 
     std::unique_ptr<juce::AudioFormatWriter> writer (
-        wav.createWriterFor (stream.get(), sampleRate, (unsigned int) 2, 24, {}, 0));
+        wav.createWriterFor (stream.get(), sampleRate, 2u, 24, {}, 0));
 
     if (writer == nullptr)
         return false;
 
     stream.release(); // writer owns the stream
-    return writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+
+    // Block the audio thread's try-lock rather than risk rendering silence
+    const juce::ScopedLock sl (renderLock);
+    constexpr int chunk = 65536;
+    juce::AudioBuffer<float> buffer (2, chunk);
+
+    for (int64_t pos = 0; pos < length; pos += chunk)
+    {
+        const int n = (int) juce::jmin<int64_t> (chunk, length - pos);
+        render (buffer, timelineStart + pos, n);
+
+        if (! writer->writeFromAudioSampleBuffer (buffer, 0, n))
+            return false;
+    }
+
+    return true;
 }
 
 //==============================================================================
@@ -514,6 +1051,9 @@ juce::ValueTree CompEngine::toValueTree() const
     juce::ValueTree tree ("COMP");
     tree.setProperty ("sampleRate", sampleRate, nullptr);
     tree.setProperty ("crossfade", crossfadeSamples.load(), nullptr);
+    tree.setProperty ("songOffset", (juce::int64) songOffsetSamples.load(), nullptr);
+    tree.setProperty ("bpm", bpm, nullptr);
+    tree.setProperty ("tsNum", timeSigNumerator, nullptr);
 
     for (const auto& take : takes)
     {
@@ -523,6 +1063,7 @@ juce::ValueTree CompEngine::toValueTree() const
         t.setProperty ("colour", take.colour.toString(), nullptr);
         t.setProperty ("muted", take.muted, nullptr);
         t.setProperty ("offset", (juce::int64) take.offsetSamples, nullptr);
+        if (take.arrangement.isValid()) t.appendChild (take.arrangement.createCopy(), nullptr);
         tree.appendChild (t, nullptr);
     }
 
@@ -535,67 +1076,151 @@ juce::ValueTree CompEngine::toValueTree() const
         tree.appendChild (reg, nullptr);
     }
 
+    if (backing.file != juce::File{})
+    {
+        juce::ValueTree b ("BACKING");
+        b.setProperty ("file", backing.file.getFullPathName(), nullptr);
+        b.setProperty ("gain", backing.gain, nullptr);
+        b.setProperty ("muted", backing.muted, nullptr);
+        if (backing.arrangement.isValid()) b.appendChild (backing.arrangement.createCopy(), nullptr);
+        tree.appendChild (b, nullptr);
+    }
+
     return tree;
 }
 
 void CompEngine::fromValueTree (const juce::ValueTree& tree, double targetSampleRate)
 {
-    takes.clear();
-    regions.clear();
+    {
+        const juce::ScopedLock sl (renderLock);
+        takes.clear();
+        regions.clear();
+        backing.arrangement = {};
+        backing.file = juce::File{};
+        backing.audio.setSize (2, 0);
+        clearHistory();
+    }
 
     if (! tree.hasType ("COMP"))
+    {
+        notifyChanged();
         return;
+    }
 
-    sampleRate = (double) tree.getProperty ("sampleRate", targetSampleRate);
+    const double storedRate = (double) tree.getProperty ("sampleRate", targetSampleRate);
+    const double workRate = targetSampleRate > 0.0 ? targetSampleRate : storedRate;
+    const double scale = storedRate > 0.0 ? workRate / storedRate : 1.0;
+    auto rescale = [scale] (const juce::var& v) { return (int64_t) std::llround ((double) (juce::int64) v * scale); };
+
+    sampleRate = workRate;
     crossfadeSamples.store ((int) tree.getProperty ("crossfade", defaultCrossfadeSamples));
+    songOffsetSamples.store (rescale (tree.getProperty ("songOffset", (juce::int64) 0)));
+    bpm = (double) tree.getProperty ("bpm", 0.0);
+    timeSigNumerator = (int) tree.getProperty ("tsNum", 4);
+
+    // Map saved take indices to loaded ones (missing files are skipped)
+    std::vector<int> indexMap;
 
     for (const auto& child : tree)
     {
-        if (child.hasType ("TAKE"))
+        if (! child.hasType ("TAKE"))
+            continue;
+
+        const juce::File file (child.getProperty ("file").toString());
+        const int before = (int) takes.size();
+
+        const auto lane = child.getChildWithName ("LANE");
+        if (lane.isValid())
         {
-            const juce::File file (child.getProperty ("file").toString());
-
-            if (file.existsAsFile())
+            Take t;
+            t.file = file;
+            t.arrangement = lane;
+            t.sourceSampleRate = workRate;
+            if (assembleLane (lane, workRate, true, t.audio))
             {
-                const int before = (int) takes.size();
-
-                if (importTake (file, targetSampleRate > 0.0 ? targetSampleRate : sampleRate))
-                {
-                    // importTake already notified; suppress churn by patching after
-                    if (auto* t = getTake (before))
-                    {
-                        t->name = child.getProperty ("name", t->name).toString();
-                        t->colour = juce::Colour::fromString (child.getProperty ("colour").toString());
-                        t->muted = (bool) child.getProperty ("muted", false);
-                        t->offsetSamples = (juce::int64) child.getProperty ("offset", (juce::int64) 0);
-                    }
-                }
+                const juce::ScopedLock sl (renderLock);
+                takes.push_back (std::move (t));
             }
         }
-    }
+        else if (file.existsAsFile())
+            importTake (file, workRate);
 
-    // Re-clear regions that importTake may have left empty, then load
-    regions.clear();
-
-    for (const auto& child : tree)
-    {
-        if (child.hasType ("REGION"))
+        if ((int) takes.size() > before)
         {
-            CompRegion r;
-            r.takeIndex = (int) child.getProperty ("take", 0);
-            r.startSample = (juce::int64) child.getProperty ("start", (juce::int64) 0);
-            r.endSample = (juce::int64) child.getProperty ("end", (juce::int64) 0);
+            if (auto* t = getTake (before))
+            {
+                t->name = child.getProperty ("name", t->name).toString();
+                t->colour = juce::Colour::fromString (child.getProperty ("colour").toString());
+                t->muted = (bool) child.getProperty ("muted", false);
+                t->offsetSamples = rescale (child.getProperty ("offset", (juce::int64) 0));
+            }
 
-            if (juce::isPositiveAndBelow (r.takeIndex, (int) takes.size()) && r.endSample > r.startSample)
-                regions.push_back (r);
+            indexMap.push_back (before);
+        }
+        else
+        {
+            indexMap.push_back (-1);
         }
     }
 
-    sortAndMergeRegions();
+    {
+        const juce::ScopedLock sl (renderLock);
+
+        for (const auto& child : tree)
+        {
+            if (! child.hasType ("REGION"))
+                continue;
+
+            const int saved = (int) child.getProperty ("take", 0);
+
+            CompRegion r;
+            r.takeIndex = juce::isPositiveAndBelow (saved, (int) indexMap.size()) ? indexMap[(size_t) saved] : -1;
+            r.startSample = rescale (child.getProperty ("start", (juce::int64) 0));
+            r.endSample = rescale (child.getProperty ("end", (juce::int64) 0));
+
+            if (r.takeIndex >= 0 && r.endSample > r.startSample)
+                regions.push_back (r);
+        }
+
+        sortAndMergeRegions();
+    }
+
+    const auto b = tree.getChildWithName ("BACKING");
+
+    if (b.isValid())
+    {
+        const juce::File file (b.getProperty ("file").toString());
+
+        const auto lane = b.getChildWithName ("LANE");
+        if (lane.isValid())
+        {
+            juce::AudioBuffer<float> audio;
+            if (assembleLane (lane, workRate, false, audio))
+            {
+                const juce::ScopedLock sl (renderLock);
+                backing.file = file;
+                backing.arrangement = lane;
+                backing.audio = std::move (audio);
+            }
+        }
+        else if (file.existsAsFile())
+            loadBacking (file, workRate);
+
+        backing.gain = (float) b.getProperty ("gain", 0.8f);
+        backing.muted = (bool) b.getProperty ("muted", false);
+    }
+
     notifyChanged();
 }
 
 void CompEngine::notifyChanged()
 {
+    auto len = getLengthSamples();
+
+    if (backing.isLoaded())
+        len = juce::jmax (len, (int64_t) backing.audio.getNumSamples() - songOffsetSamples.load());
+
+    hasRegions.store (! regions.empty());
+    cachedPlaybackLength.store (len);
     listeners.call ([] (Listener& l) { l.compChanged(); });
 }

@@ -1,6 +1,7 @@
 #include "TakeLaneComponent.h"
 #include "PluginProcessor.h"
 #include "VocLookAndFeel.h"
+#include "MixcraftStyle.h"
 
 //==============================================================================
 TakeLaneComponent::TakeLaneComponent (VocalCompAudioProcessor& p, int index)
@@ -14,19 +15,27 @@ TakeLaneComponent::TakeLaneComponent (VocalCompAudioProcessor& p, int index)
 
     addAndMakeVisible (nameLabel);
     nameLabel.setJustificationType (juce::Justification::centredLeft);
-    nameLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.95f));
-    nameLabel.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    nameLabel.setFont (MixcraftStyle::font (13.0f, true));
+    nameLabel.setBorderSize ({});
+    nameLabel.setInterceptsMouseClicks (false, false);
 
     addAndMakeVisible (offsetLabel);
-    offsetLabel.setJustificationType (juce::Justification::centredLeft);
-    offsetLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.45f));
-    offsetLabel.setFont (juce::FontOptions (11.0f));
+    offsetLabel.setJustificationType (juce::Justification::centredRight);
+    offsetLabel.setColour (juce::Label::textColourId, juce::Colour (MixcraftStyle::textDim));
+    offsetLabel.setFont (MixcraftStyle::font (11.0f));
+    offsetLabel.setBorderSize ({});
+    offsetLabel.setInterceptsMouseClicks (false, false);
 
+    // Mixcraft's track buttons sit flat on one grey strip
     auto styleChip = [] (juce::TextButton& b, juce::Colour bg)
     {
         b.setColour (juce::TextButton::buttonColourId, bg);
-        b.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.9f));
+        b.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
     };
+
+    styleChip (muteButton, juce::Colour (MixcraftStyle::control));
+    styleChip (soloButton, juce::Colour (MixcraftStyle::control));
 
     addAndMakeVisible (muteButton);
     muteButton.setWantsKeyboardFocus (false);
@@ -60,8 +69,18 @@ TakeLaneComponent::TakeLaneComponent (VocalCompAudioProcessor& p, int index)
         if (onDeleteClicked) onDeleteClicked();
     };
 
+    addAndMakeVisible (soloButton);
+    soloButton.setWantsKeyboardFocus (false);
+    soloButton.setMouseClickGrabsKeyboardFocus (false);
+    soloButton.setTooltip ("Audition this take on its own during preview");
+    soloButton.onClick = [this]
+    {
+        processor.setAuditionTake (processor.getAuditionTake() == takeIndex ? -1 : takeIndex);
+        if (onAuditionToggled) onAuditionToggled();
+    };
+
     addAndMakeVisible (nudgeLeftButton);
-    styleChip (nudgeLeftButton, juce::Colour (VocLookAndFeel::bgButton));
+    styleChip (nudgeLeftButton, juce::Colour (MixcraftStyle::control));
     nudgeLeftButton.setWantsKeyboardFocus (false);
     nudgeLeftButton.setMouseClickGrabsKeyboardFocus (false);
     nudgeLeftButton.setTooltip ("Nudge take earlier by 10 ms (Shift: 1 ms)");
@@ -73,7 +92,7 @@ TakeLaneComponent::TakeLaneComponent (VocalCompAudioProcessor& p, int index)
     };
 
     addAndMakeVisible (nudgeRightButton);
-    styleChip (nudgeRightButton, juce::Colour (VocLookAndFeel::bgButton));
+    styleChip (nudgeRightButton, juce::Colour (MixcraftStyle::control));
     nudgeRightButton.setWantsKeyboardFocus (false);
     nudgeRightButton.setMouseClickGrabsKeyboardFocus (false);
     nudgeRightButton.setTooltip ("Nudge take later by 10 ms (Shift: 1 ms)");
@@ -85,7 +104,7 @@ TakeLaneComponent::TakeLaneComponent (VocalCompAudioProcessor& p, int index)
     };
 
     addAndMakeVisible (resetOffsetButton);
-    styleChip (resetOffsetButton, juce::Colour (VocLookAndFeel::bgSurface));
+    styleChip (resetOffsetButton, juce::Colour (MixcraftStyle::control));
     resetOffsetButton.setWantsKeyboardFocus (false);
     resetOffsetButton.setMouseClickGrabsKeyboardFocus (false);
     resetOffsetButton.setTooltip ("Reset this take's offset to 0");
@@ -118,6 +137,29 @@ void TakeLaneComponent::setPlayheadSeconds (double seconds)
     repaint();
 }
 
+void TakeLaneComponent::setTempoGrid (const TempoGrid& grid)
+{
+    tempo = grid;
+    repaint();
+}
+
+void TakeLaneComponent::refresh()
+{
+    if (auto* take = processor.getCompEngine().getTake (takeIndex))
+    {
+        nameLabel.setText (juce::String (takeIndex + 1) + "  " + take->name, juce::dontSendNotification);
+        colourButton.setColour (juce::TextButton::buttonColourId, take->colour);
+        muteButton.setColour (juce::TextButton::buttonColourId,
+                              juce::Colour (take->muted ? MixcraftStyle::muteOn : MixcraftStyle::control));
+    }
+
+    const bool auditioning = processor.getAuditionTake() == takeIndex;
+    soloButton.setColour (juce::TextButton::buttonColourId,
+                          juce::Colour (auditioning ? MixcraftStyle::active : MixcraftStyle::control));
+
+    refreshOffsetLabel();
+}
+
 int64_t TakeLaneComponent::getTakeOffsetSamples() const
 {
     if (auto* take = processor.getCompEngine().getTake (takeIndex))
@@ -130,7 +172,7 @@ void TakeLaneComponent::refreshOffsetLabel()
 {
     const double sr = juce::jmax (1.0, processor.getCurrentSampleRate());
     const double ms = 1000.0 * (double) getTakeOffsetSamples() / sr;
-    offsetLabel.setText ("Offset  " + juce::String (ms, 1) + " ms", juce::dontSendNotification);
+    offsetLabel.setText (juce::String (ms >= 0.0 ? "+" : "") + juce::String (ms, 1) + " ms", juce::dontSendNotification);
     repaint();
 }
 
@@ -138,21 +180,18 @@ void TakeLaneComponent::rebuildThumbnail()
 {
     if (auto* take = processor.getCompEngine().getTake (takeIndex))
     {
-        nameLabel.setText ("Take " + juce::String (takeIndex + 1) + "  " + take->name,
-                           juce::dontSendNotification);
-        colourButton.setColour (juce::TextButton::buttonColourId, take->colour);
-        muteButton.setBackgroundColour (take->muted ? juce::Colour (0xff6b3a1e)
-                                                    : juce::Colour (VocLookAndFeel::bgButton));
-        muteButton.setIcon (take->muted ? LaneIconButton::Icon::Muted
-                                        : LaneIconButton::Icon::Mute);
-
-        if (take->file.existsAsFile())
+        if (take->arrangement.isValid())
+        {
+            thumbnail->reset (1, processor.getCompEngine().getSampleRate(), take->audio.getNumSamples());
+            thumbnail->addBlock (0, take->audio, 0, take->audio.getNumSamples());
+        }
+        else if (take->file.existsAsFile())
             thumbnail->setSource (new juce::FileInputSource (take->file));
         else if (take->audio.getNumSamples() > 0)
             thumbnail->clear();
     }
 
-    refreshOffsetLabel();
+    refresh();
 }
 
 void TakeLaneComponent::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -162,7 +201,7 @@ void TakeLaneComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
 juce::Rectangle<int> TakeLaneComponent::getWaveBounds() const
 {
-    return getLocalBounds().withTrimmedLeft (gutterWidth).reduced (6, 8);
+    return getLocalBounds().withTrimmedLeft (gutterWidth).withTrimmedBottom (2);
 }
 
 int64_t TakeLaneComponent::xToSample (float x) const
@@ -183,139 +222,137 @@ float TakeLaneComponent::sampleToX (int64_t sample) const
 
 void TakeLaneComponent::paint (juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-    g.setColour (juce::Colour (VocLookAndFeel::bgPanel));
-    g.fillRoundedRectangle (bounds, 8.0f);
-
     auto* take = processor.getCompEngine().getTake (takeIndex);
+    const auto header = getLocalBounds().removeFromLeft (gutterWidth).withTrimmedBottom (2);
+
+    MixcraftStyle::paintTrackHeader (g, header, take != nullptr ? take->colour : juce::Colour (MixcraftStyle::control));
+    MixcraftStyle::paintControlStrip (g, getControlStripBounds());
+
+    g.setColour (juce::Colour (MixcraftStyle::separator));
+    g.fillRect (getLocalBounds().removeFromBottom (2));
+
     if (take == nullptr)
         return;
 
-    // Left gutter separator
-    g.setColour (juce::Colours::white.withAlpha (0.04f));
-    g.fillRect ((float) gutterWidth - 1.0f, 8.0f, 1.0f, bounds.getHeight() - 16.0f);
-
-    auto wave = getWaveBounds().toFloat();
+    auto& engine = processor.getCompEngine();
+    const auto wave = getWaveBounds().toFloat();
     const double sr = juce::jmax (1.0, processor.getCurrentSampleRate());
     const double offsetSec = (double) take->offsetSamples / sr;
 
-    g.setColour (juce::Colour (VocLookAndFeel::bgDeep).withAlpha (0.55f));
-    g.fillRoundedRectangle (wave, 5.0f);
+    juce::Graphics::ScopedSaveState laneClip (g);
+    g.reduceClipRegion (wave.toNearestInt());
+    MixcraftStyle::paintLaneBackground (g, wave, tempo, viewStartSec, viewEndSec);
 
-    g.setColour (take->colour.withAlpha (0.28f));
-    for (const auto& r : processor.getCompEngine().getRegions())
+    const double takeLengthSec = (double) take->audio.getNumSamples() / sr;
+    const float x1 = sampleToX (take->offsetSamples);
+    const float x2 = sampleToX (take->offsetSamples + take->audio.getNumSamples());
+    const auto clipArea = juce::Rectangle<float> (x1, wave.getY() + 2.0f, juce::jmax (2.0f, x2 - x1), wave.getHeight() - 4.0f);
+    const auto colours = MixcraftStyle::clipColours (take->colour);
+
+    auto drawClip = [&] (juce::Rectangle<float> bounds)
     {
-        if (r.takeIndex != takeIndex)
-            continue;
+        if (! bounds.intersects (wave)) return;
+        const auto body = MixcraftStyle::paintClip (g, bounds, colours, take->name);
 
-        const float x1 = sampleToX (r.startSample);
-        const float x2 = sampleToX (r.endSample);
-        g.fillRoundedRectangle (juce::Rectangle<float> (x1, wave.getY(),
-                                                        juce::jmax (1.0f, x2 - x1),
-                                                        wave.getHeight()),
-                                3.0f);
+        juce::Graphics::ScopedSaveState bodyClip (g);
+        g.reduceClipRegion (body.toNearestInt());
+
+        g.setColour (colours.centre);
+        g.fillRect (body.getX(), body.getCentreY() - 0.5f, body.getWidth(), 1.0f);
+
+        const auto fullWidth = juce::Rectangle<float> (wave.getX(), body.getY(), wave.getWidth(), body.getHeight());
+
+        if (thumbnail != nullptr && thumbnail->getTotalLength() > 0.0)
+        {
+            g.setColour (colours.wave);
+            thumbnail->drawChannels (g, fullWidth.toNearestInt(), viewStartSec - offsetSec, viewEndSec - offsetSec, 1.0f);
+        }
+        else
+        {
+            const double samplesPerPixel = (viewEndSec - viewStartSec) * sr / juce::jmax (1.0f, wave.getWidth());
+            MixcraftStyle::paintPeaks (g, fullWidth, colours, take->audio, 0,
+                                       (viewStartSec - offsetSec) * sr, samplesPerPixel);
+        }
+    };
+
+    if (take->arrangement.isValid())
+    {
+        for (const auto& clip : take->arrangement)
+        {
+            const double start = clip["startMs"], duration = clip["lengthMs"];
+            const float left = sampleToX (take->offsetSamples + std::llround (start * sr / 1000.0));
+            const float right = sampleToX (take->offsetSamples + std::llround ((start + duration) * sr / 1000.0));
+            drawClip (clipArea.withX (left).withWidth (juce::jmax (2.0f, right - left)));
+        }
+    }
+    else if (takeLengthSec > 0.0)
+        drawClip (clipArea);
+
+    // Once comping starts, the parts of this take that are not in the comp are greyed out
+    {
+        juce::Graphics::ScopedSaveState dimClip (g);
+
+        for (const auto& r : engine.getRegions())
+        {
+            if (r.takeIndex != takeIndex)
+                continue;
+
+            const float r1 = sampleToX (r.startSample), r2 = sampleToX (r.endSample);
+            g.excludeClipRegion (juce::Rectangle<float> (r1, wave.getY(), juce::jmax (1.0f, r2 - r1), wave.getHeight()).toNearestInt());
+        }
+
+        if (take->muted)
+        {
+            g.setColour (juce::Colour (MixcraftStyle::lane).withAlpha (0.7f));
+            g.fillRect (clipArea);
+        }
+        else if (engine.getNumRegions() > 0)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillRect (clipArea);
+        }
     }
 
     if (swiping)
     {
-        g.setColour (take->colour.withAlpha (0.5f));
-        const float x1 = sampleToX (juce::jmin (swipeStart, swipeEnd));
-        const float x2 = sampleToX (juce::jmax (swipeStart, swipeEnd));
-        g.fillRoundedRectangle (juce::Rectangle<float> (x1, wave.getY(),
-                                                        juce::jmax (1.0f, x2 - x1),
-                                                        wave.getHeight()),
-                                3.0f);
+        const float s1 = sampleToX (juce::jmin (swipeStart, swipeEnd));
+        const float s2 = sampleToX (juce::jmax (swipeStart, swipeEnd));
+        const auto sel = juce::Rectangle<float> (s1, wave.getY(), juce::jmax (1.0f, s2 - s1), wave.getHeight());
+        g.setColour (juce::Colours::white.withAlpha (0.3f));
+        g.fillRect (sel);
+        g.setColour (juce::Colours::white);
+        g.drawRect (sel, 1.0f);
     }
 
-    g.setColour (take->muted ? take->colour.withAlpha (0.22f) : take->colour.withAlpha (0.92f));
+    const float px = sampleToX ((int64_t) std::llround (playheadSec * sr));
+    MixcraftStyle::paintPlayhead (g, px, wave.getY(), wave.getBottom());
+}
 
-    const double fileStart = viewStartSec - offsetSec;
-    const double fileEnd = viewEndSec - offsetSec;
-
-    if (thumbnail != nullptr && thumbnail->getTotalLength() > 0.0)
-    {
-        thumbnail->drawChannels (g, wave.toNearestInt(), fileStart, fileEnd, 1.0f);
-    }
-    else if (take->audio.getNumSamples() > 0)
-    {
-        juce::Path path;
-        const int w = juce::jmax (1, (int) wave.getWidth());
-        const int64_t startSample = (int64_t) std::llround (fileStart * sr);
-        const int64_t endSample = (int64_t) std::llround (fileEnd * sr);
-        const int64_t span = juce::jmax<int64_t> (1, endSample - startSample);
-
-        path.startNewSubPath (wave.getX(), wave.getCentreY());
-
-        for (int x = 0; x < w; ++x)
-        {
-            const int64_t s0 = startSample + (span * x) / w;
-            const int64_t s1 = startSample + (span * (x + 1)) / w;
-            float peak = 0.0f;
-
-            for (int64_t s = s0; s < s1; ++s)
-            {
-                if (s >= 0 && s < take->audio.getNumSamples())
-                    peak = juce::jmax (peak, std::abs (take->audio.getSample (0, (int) s)));
-            }
-
-            const float y = wave.getCentreY() - peak * wave.getHeight() * 0.45f;
-            path.lineTo (wave.getX() + (float) x, y);
-        }
-
-        for (int x = w - 1; x >= 0; --x)
-        {
-            const int64_t s0 = startSample + (span * x) / w;
-            const int64_t s1 = startSample + (span * (x + 1)) / w;
-            float peak = 0.0f;
-
-            for (int64_t s = s0; s < s1; ++s)
-            {
-                if (s >= 0 && s < take->audio.getNumSamples())
-                    peak = juce::jmax (peak, std::abs (take->audio.getSample (0, (int) s)));
-            }
-
-            const float y = wave.getCentreY() + peak * wave.getHeight() * 0.45f;
-            path.lineTo (wave.getX() + (float) x, y);
-        }
-
-        path.closeSubPath();
-        g.fillPath (path);
-    }
-
-    {
-        const float px = sampleToX ((int64_t) std::llround (playheadSec * sr));
-        if (px >= wave.getX() && px <= wave.getRight())
-        {
-            g.setColour (juce::Colour (0xffe2c56a).withAlpha (0.9f));
-            g.drawLine (px, wave.getY(), px, wave.getBottom(), 1.4f);
-        }
-    }
-
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 8.0f, 1.0f);
+juce::Rectangle<int> TakeLaneComponent::getControlStripBounds() const
+{
+    return { 12, 26, gutterWidth - 18, 24 };
 }
 
 void TakeLaneComponent::resized()
 {
-    auto left = getLocalBounds().removeFromLeft (gutterWidth).reduced (10, 10);
-    nameLabel.setBounds (left.removeFromTop (18));
-    offsetLabel.setBounds (left.removeFromTop (16));
-    left.removeFromTop (6);
+    auto top = juce::Rectangle<int> (14, 4, gutterWidth - 20, 18);
+    offsetLabel.setBounds (top.removeFromRight (60));
+    nameLabel.setBounds (top);
 
-    auto row1 = left.removeFromTop (24);
-    muteButton.setBounds (row1.removeFromLeft (24));
-    row1.removeFromLeft (4);
-    colourButton.setBounds (row1.removeFromLeft (24));
-    row1.removeFromLeft (4);
-    deleteButton.setBounds (row1.removeFromLeft (24));
+    auto strip = getControlStripBounds();
+    auto place = [&strip] (juce::Component& c, int w)
+    {
+        c.setBounds (strip.removeFromLeft (w));
+    };
 
-    left.removeFromTop (6);
-    auto row2 = left.removeFromTop (24);
-    nudgeLeftButton.setBounds (row2.removeFromLeft (40));
-    row2.removeFromLeft (4);
-    resetOffsetButton.setBounds (row2.removeFromLeft (28));
-    row2.removeFromLeft (4);
-    nudgeRightButton.setBounds (row2.removeFromLeft (40));
+    place (muteButton, 40);
+    place (soloButton, 36);
+    place (nudgeLeftButton, 30);
+    place (resetOffsetButton, 20);
+    place (nudgeRightButton, 30);
+    place (colourButton, 18);
+    strip.removeFromLeft (2);
+    deleteButton.setBounds (strip.withSizeKeepingCentre (juce::jmin (strip.getWidth(), 22), strip.getHeight()));
 }
 
 void TakeLaneComponent::mouseDown (const juce::MouseEvent& e)
@@ -345,11 +382,21 @@ void TakeLaneComponent::mouseUp (const juce::MouseEvent& e)
     swiping = false;
     swipeEnd = xToSample ((float) e.x);
 
-    const auto a = juce::jmin (swipeStart, swipeEnd);
-    const auto b = juce::jmax (swipeStart, swipeEnd);
+    auto a = juce::jmin (swipeStart, swipeEnd);
+    auto b = juce::jmax (swipeStart, swipeEnd);
+
+    if (snapSample != nullptr && ! e.mods.isAltDown())
+    {
+        a = snapSample (a);
+        b = snapSample (b);
+    }
 
     if (b - a > 64)
+    {
         processor.getCompEngine().swipeSelect (takeIndex, a, b);
+
+        if (onSwiped) onSwiped (a, b);
+    }
 
     repaint();
 }
