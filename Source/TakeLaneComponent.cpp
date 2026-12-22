@@ -360,6 +360,7 @@ void TakeLaneComponent::mouseDown (const juce::MouseEvent& e)
     if (! getWaveBounds().contains (e.getPosition()))
         return;
 
+    if (e.mods.isPopupMenu()) return;
     swiping = true;
     swipeStart = swipeEnd = xToSample ((float) e.x);
     repaint();
@@ -381,6 +382,13 @@ void TakeLaneComponent::mouseUp (const juce::MouseEvent& e)
 
     swiping = false;
     swipeEnd = xToSample ((float) e.x);
+
+    if (e.getDistanceFromDragStart() < 4)
+    {
+        if (onSeek) onSeek (swipeStart);
+        repaint();
+        return;
+    }
 
     auto a = juce::jmin (swipeStart, swipeEnd);
     auto b = juce::jmax (swipeStart, swipeEnd);

@@ -42,6 +42,74 @@ namespace
 }
 
 //==============================================================================
+// Some effects hosts stop calling processBlock when the transport is stopped.
+// Only open a separate output after the user selects it, never an input.
+struct VocalCompAudioProcessorEditor::PreviewOutput final : juce::AudioSource
+{
+    explicit PreviewOutput (VocalCompAudioProcessor& p) : processor (p), resampler (this, false, 2) {}
+    ~PreviewOutput() override
+    {
+        devices.removeAudioCallback (&player);
+        player.setSource (nullptr);
+        processor.usePreviewOutput (false);
+    }
+
+    bool start()
+    {
+        if (devices.initialiseWithDefaultDevices (0, 2).isNotEmpty()) return false;
+        auto* device = devices.getCurrentAudioDevice();
+        if (device == nullptr || device->getCurrentSampleRate() <= 0) return false;
+        resampler.setResamplingRatio (processor.getCurrentSampleRate() / device->getCurrentSampleRate());
+        processor.usePreviewOutput (true);
+        player.setSource (&resampler);
+        devices.addAudioCallback (&player);
+        return true;
+    }
+
+    void prepareToPlay (int, double) override {}
+    void releaseResources() override {}
+    void getNextAudioBlock (const juce::AudioSourceChannelInfo& block) override
+    {
+        block.clearActiveBufferRegion();
+        processor.renderPreviewBlock (*block.buffer, block.startSample, block.numSamples);
+    }
+    VocalCompAudioProcessor& processor;
+    juce::AudioDeviceManager devices;
+    juce::AudioSourcePlayer player;
+    juce::ResamplingAudioSource resampler;
+};
+
+void VocalCompAudioProcessorEditor::updatePreviewOutput()
+{
+    const auto blocks = processorRef.getHostBlockCount();
+    if (! processorRef.isPreviewPlaying() || blocks != lastBlock)
+        stalledTicks = 0;
+    else if (stalledTicks < 12)
+        ++stalledTicks;
+    lastBlock = blocks;
+    if (! processorRef.isPreviewPlaying())
+    {
+        output.reset();
+        if (processorRef.isHostPlaying()) useWindowsOutput = false;
+    }
+    const bool stalled = ! output && stalledTicks >= 12
+                      && processorRef.wrapperType == juce::AudioProcessor::wrapperType_VST3;
+    if (stalled && useWindowsOutput)
+    {
+        output = std::make_unique<PreviewOutput> (processorRef);
+        if (! output->start())
+        {
+            output.reset();
+            useWindowsOutput = false;
+            processorRef.setPreviewPlaying (false);
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Preview unavailable",
+                "Could not open the Windows default output. Check its settings or use Mixcraft playback.");
+        }
+    }
+    outputButton.setVisible (stalled && ! output);
+    hintLabel.setVisible (! outputButton.isVisible());
+}
+
 VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProcessor& p)
     : AudioProcessorEditor (&p), processorRef (p), compLane (p), backingLane (p)
 {
@@ -51,8 +119,7 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
     setResizeLimits (960, 600, 2600, 1600);
     setWantsKeyboardFocus (true);
 
-    hintLabel.setText ("Ready.   Swipe a lane to comp.  Space: play.  L: loop.  Ctrl+Z: undo.  "
-                       "New here? Click Guide or Learn.",
+    hintLabel.setText ("Click to seek    Drag ruler to loop    Space play/stop    L loop    F fit    Esc clear loop",
                        juce::dontSendNotification);
     statusLabel.setJustificationType (juce::Justification::centredRight);
 
@@ -72,6 +139,21 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
         addAndMakeVisible (b);
     }
 
+    addChildComponent (clearLoopButton);
+    clearLoopButton.setWantsKeyboardFocus (false);
+    clearLoopButton.setTooltip ("Clear the loop selection");
+    clearLoopButton.onClick = [this]
+    {
+        processorRef.setLoopRange (0, 0);
+        toggleLoop (false);
+    };
+    addAndMakeVisible (fitButton);
+    fitButton.setTooltip ("Show the whole song (F)");
+    fitButton.setWantsKeyboardFocus (false);
+    fitButton.onClick = [this] { fitProject(); focusTransport(); };
+    addChildComponent (outputButton);
+    outputButton.setWantsKeyboardFocus (false);
+    outputButton.onClick = [this] { useWindowsOutput = true; focusTransport(); };
     addAndMakeVisible (toolbar);
     addAndMakeVisible (transport);
     addAndMakeVisible (ruler);
@@ -83,7 +165,8 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
 
     const bool insert = processorRef.getSaveTarget() == VocalCompAudioProcessor::SaveTarget::insert;
     toolbar.projectButton.setVisible (insert);
-    toolbar.autoAlignButton.setVisible (true);
+    toolbar.projectButton.setWantsKeyboardFocus (false);
+    toolbar.projectButton.setMouseClickGrabsKeyboardFocus (false);
     if (insert) setResizeLimits (1080, 600, 2600, 1600);
     toolbar.resized();
     toolbar.projectButton.onClick = [this]
@@ -106,12 +189,13 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
             juce::File{},
             "*.wav;*.aif;*.aiff;*.flac;*.mp3");
 
+        juce::Component::SafePointer<VocalCompAudioProcessorEditor> safe (this);
         chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,
-                              [this, chooser] (const juce::FileChooser& fc)
+                              [safe, chooser] (const juce::FileChooser& fc)
                               {
-                                  importFiles (fc.getResults());
+                                  if (safe != nullptr) safe->importFiles (fc.getResults());
                               });
     };
 
@@ -163,8 +247,7 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
     transport.loopButton.setToggleState (processorRef.isLoopEnabled(), juce::dontSendNotification);
     transport.loopButton.onClick = [this]
     {
-        processorRef.setLoopEnabled (transport.loopButton.getToggleState());
-        grabKeyboardFocus();
+        toggleLoop (transport.loopButton.getToggleState());
     };
 
     toolbar.snapButton.onClick = [this]
@@ -173,6 +256,8 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
             showSongPositionDialog();
     };
 
+    transport.crossfadeSlider.setValue (1000.0 * processorRef.getCompEngine().getCrossfadeSamples()
+                                        / processorRef.getCurrentSampleRate(), juce::dontSendNotification);
     transport.crossfadeSlider.onValueChange = [this]
     {
         const double ms = transport.crossfadeSlider.getValue();
@@ -194,18 +279,10 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
         handleTimelineWheel (anchorSec, e, w);
     };
 
-    ruler.onSeek = [this] (double sec)
-    {
-        const double sr = juce::jmax (1.0, processorRef.getCurrentSampleRate());
-        processorRef.setPreviewStartPosition ((int64_t) std::llround (sec * sr));
-
-        // If preview was running, stop and park at the new cue
-        if (processorRef.isPreviewPlaying())
-            processorRef.setPreviewPlaying (false);
-
-        syncPreviewButton();
-        grabKeyboardFocus();
-    };
+    ruler.setMouseCursor (juce::MouseCursor::IBeamCursor);
+    ruler.onSeek = [this] (double sec) { moveCursorTo (sec); };
+    backingLane.onSeek = ruler.onSeek;
+    compLane.onSeek = [this] (int64_t s) { moveCursorTo ((double) s / processorRef.getCurrentSampleRate()); };
 
     ruler.onLoopRangeDragged = [this] (double a, double b)
     {
@@ -221,12 +298,10 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
 
     ruler.onWheel = wheel;
 
-    compLane.onRegionClicked = [this] (int regionIndex)
+    compLane.onLoopRegion = [this] (int regionIndex)
     {
         const auto r = processorRef.getCompEngine().getRegion (regionIndex);
-        setLoopRange (r.startSample, r.endSample, false);
-        processorRef.setPreviewStartPosition (r.startSample);
-        grabKeyboardFocus();
+        setLoopRange (r.startSample, r.endSample, true);
     };
     compLane.snapSample = [this] (int64_t s) { return snap (s); };
     compLane.onWheel = wheel;
@@ -235,6 +310,7 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
     backingLane.onSetPositionClicked = [this] { showSongPositionDialog(); };
     backingLane.onWheel = wheel;
 
+    lastArrangement = processorRef.getCompEngine().getBacking().arrangement;
     processorRef.getCompEngine().addListener (this);
     rebuildLanes();
     if (processorRef.getCompEngine().getBacking().arrangement.isValid())
@@ -242,6 +318,7 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
     pushTempoGrid();
     setUpHelp();
     resized();
+    timerCallback();
     startTimerHz (30);
 
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<VocalCompAudioProcessorEditor> (this)]
@@ -249,15 +326,17 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
         if (safe == nullptr)
             return;
 
-        safe->grabKeyboardFocus();
+        safe->focusTransport();
 
-        if (GuidedTour::isFirstRun ("vocalcomp"))
+        if (safe->isShowing() && GuidedTour::isFirstRun ("vocalcomp"))
             safe->tour.start();
     });
 }
 
 VocalCompAudioProcessorEditor::~VocalCompAudioProcessorEditor()
 {
+    processorRef.setPreviewPlaying (false);
+    output.reset();
     processorRef.getCompEngine().removeListener (this);
     stopTimer();
     setLookAndFeel (nullptr);
@@ -315,6 +394,7 @@ void VocalCompAudioProcessorEditor::resized()
     auto status = area.removeFromBottom (statusHeight).reduced (8, 0);
     statusLabel.setBounds (status.removeFromRight (juce::jmin (520, status.getWidth() / 2)));
     hintLabel.setBounds (status);
+    outputButton.setBounds (status.removeFromLeft (300));
 
     transport.setBounds (area.removeFromBottom (transportHeight));
 
@@ -327,6 +407,9 @@ void VocalCompAudioProcessorEditor::resized()
         addTakeButton.setBounds (gutter.removeFromLeft (68));
         gutter.removeFromLeft (6);
         backingButton.setBounds (gutter.removeFromLeft (76));
+        clearLoopButton.setBounds (backingButton.getBounds());
+        gutter.removeFromLeft (6);
+        fitButton.setBounds (gutter);
     }
     ruler.setBounds (rulerRow.withTrimmedLeft (TakeLaneComponent::gutterWidth).withTrimmedRight (scrollbar));
     area.removeFromTop (2);
@@ -344,6 +427,12 @@ void VocalCompAudioProcessorEditor::mouseDown (const juce::MouseEvent&)
     grabKeyboardFocus();
 }
 
+bool VocalCompAudioProcessorEditor::keyStateChanged (bool)
+{
+    if (! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey)) spaceHeld = false;
+    return false;
+}
+
 bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 {
     auto& engine = processorRef.getCompEngine();
@@ -351,8 +440,10 @@ bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     const auto code = key.getKeyCode();
     const auto lower = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code);
 
-    if (key == juce::KeyPress::spaceKey)
+    if (code == juce::KeyPress::spaceKey && ! mods.isAnyModifierKeyDown())
     {
+        if (spaceHeld) return true;
+        spaceHeld = juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey);
         togglePreview();
         return true;
     }
@@ -370,13 +461,40 @@ bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
         return false;
     }
 
+    if (mods.isAltDown()) return false;
     if (lower == 'l')
     {
-        transport.loopButton.setToggleState (! transport.loopButton.getToggleState(), juce::sendNotificationSync);
+        toggleLoop (! processorRef.isLoopEnabled());
         return true;
     }
 
+    if (lower == 'f') { fitProject(); return true; }
+    if (code == juce::KeyPress::escapeKey)
+    {
+        processorRef.setAuditionTake (-1);
+        for (auto* lane : lanes) lane->refresh();
+        processorRef.setLoopRange (0, 0);
+        toggleLoop (false);
+        return true;
+    }
+    if (code == juce::KeyPress::endKey) { moveCursorTo (getCompEndSeconds()); return true; }
+    if (lower == 's' && ! mods.isAnyModifierKeyDown())
+    {
+        toolbar.snapButton.triggerClick();
+        return true;
+    }
     const auto editPos = processorRef.getEditPosition();
+    if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
+    {
+        const bool next = code == juce::KeyPress::rightKey;
+        int64_t destination = next ? engine.getPlaybackLengthSamples() : 0;
+        for (const auto& r : engine.getRegions())
+            for (auto edge : { r.startSample, r.endSample })
+                if (next ? edge > editPos && edge < destination : edge < editPos && edge > destination)
+                    destination = edge;
+        moveCursorTo ((double) destination / processorRef.getCurrentSampleRate());
+        return true;
+    }
 
     if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
     {
@@ -384,7 +502,7 @@ bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    const auto ch = key.getTextCharacter();
+    const auto ch = code >= '1' && code <= '9' ? code : (int) key.getTextCharacter();
 
     if (ch >= '1' && ch <= '9')
     {
@@ -400,7 +518,7 @@ bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 
     if (code == juce::KeyPress::homeKey)
     {
-        processorRef.setPreviewStartPosition (0);
+        moveCursorTo (0);
         viewStartSec = 0.0;
         updateViewRange();
         return true;
@@ -419,8 +537,12 @@ void VocalCompAudioProcessorEditor::compChanged()
         files.add (engine.getTake (i)->file);
 
     // Rebuilding recreates thumbnails, so only do it when the take list itself changed
-    if (files != laneFiles)
+    const auto arrangement = engine.getBacking().arrangement;
+    if (files != laneFiles || lastArrangement != arrangement)
+    {
+        lastArrangement = arrangement;
         rebuildLanes();
+    }
     else
         for (auto* lane : lanes)
             lane->refresh();
@@ -462,24 +584,40 @@ int64_t VocalCompAudioProcessorEditor::snap (int64_t sample) const
 
 void VocalCompAudioProcessorEditor::togglePreview()
 {
-    processorRef.togglePreviewPlaying();
+    if (! processorRef.isHostPlaying() && processorRef.getCompEngine().getPlaybackLengthSamples() > 0)
+        processorRef.togglePreviewPlaying();
     syncPreviewButton();
-    grabKeyboardFocus();
+    focusTransport();
 }
 
 void VocalCompAudioProcessorEditor::syncPreviewButton()
 {
     transport.setPlaying (processorRef.isPreviewPlaying());
+    transport.loopButton.setToggleState (processorRef.isLoopEnabled(), juce::dontSendNotification);
+    const bool showClear = processorRef.getCompEngine().getBacking().arrangement.isValid() || processorRef.isLoopEnabled();
+    backingButton.setVisible (! showClear);
+    clearLoopButton.setVisible (showClear);
+    clearLoopButton.setEnabled (processorRef.hasLoopRange());
 }
 
 void VocalCompAudioProcessorEditor::moveCursorTo (double seconds)
 {
     const double sr = juce::jmax (1.0, processorRef.getCurrentSampleRate());
     const double target = juce::jlimit (0.0, juce::jmax (0.0, getCompEndSeconds()), seconds);
-    processorRef.setPreviewStartPosition ((int64_t) std::llround (target * sr));
-
-    if (processorRef.isPreviewPlaying())
-        processorRef.setPreviewPlaying (true);
+    const auto sample = (int64_t) std::llround (target * sr);
+    if (processorRef.isLoopEnabled() && (sample < processorRef.getLoopStart() || sample >= processorRef.getLoopEnd()))
+        toggleLoop (false);
+    processorRef.setPreviewStartPosition (sample);
+    if (! processorRef.isLoopEnabled())
+    {
+        auto& eng = processorRef.getCompEngine();
+        const int index = eng.getRegionIndexAt (sample);
+        if (index >= 0)
+        {
+            const auto r = eng.getRegion (index);
+            processorRef.setLoopRange (r.startSample, r.endSample);
+        }
+    }
 
     if (target < viewStartSec || target > viewStartSec + viewSpanSec)
     {
@@ -488,35 +626,61 @@ void VocalCompAudioProcessorEditor::moveCursorTo (double seconds)
     }
 
     syncPreviewButton();
-    grabKeyboardFocus();
+    focusTransport();
 }
 
 double VocalCompAudioProcessorEditor::getCompEndSeconds() const
 {
     const auto& engine = processorRef.getCompEngine();
     const double sr = juce::jmax (1.0, engine.getSampleRate());
-    int64_t end = 0;
-
-    for (int i = 0; i < engine.getNumTakes(); ++i)
-        if (const auto* take = engine.getTake (i))
-            end = juce::jmax (end, take->offsetSamples + (int64_t) take->audio.getNumSamples());
-
-    return (double) end / sr;
+    return (double) engine.getPlaybackLengthSamples() / sr;
 }
 
 void VocalCompAudioProcessorEditor::setLoopRange (int64_t start, int64_t end, bool enableLoop)
 {
+    focusTransport();
+    if (! enableLoop && processorRef.isLoopEnabled()) return;
+    end = juce::jmin (end, processorRef.getCompEngine().getPlaybackLengthSamples());
+    if (end <= start) return;
     processorRef.setLoopRange (start, end);
+    if (enableLoop) toggleLoop (true);
+}
 
-    if (enableLoop && ! transport.loopButton.getToggleState())
-        transport.loopButton.setToggleState (true, juce::sendNotificationSync);
+void VocalCompAudioProcessorEditor::focusTransport()
+{
+    if (isShowing())
+    {
+        if (auto* peer = getPeer()) peer->grabFocus();
+        grabKeyboardFocus();
+    }
+}
 
-    compLane.repaint();
+void VocalCompAudioProcessorEditor::toggleLoop (bool enabled)
+{
+    if (enabled && ! processorRef.hasLoopRange())
+    {
+        auto& engine = processorRef.getCompEngine();
+        const int index = engine.getRegionIndexAt (processorRef.getEditPosition());
+        if (index >= 0)
+        {
+            const auto r = engine.getRegion (index);
+            processorRef.setLoopRange (r.startSample, r.endSample);
+        }
+        else
+            processorRef.setLoopRange (0, engine.getPlaybackLengthSamples());
+    }
+    enabled = enabled && processorRef.hasLoopRange();
+    processorRef.setLoopEnabled (enabled);
+    if (enabled) processorRef.setPreviewStartPosition (processorRef.getLoopStart());
+    syncPreviewButton();
+    focusTransport();
 }
 
 void VocalCompAudioProcessorEditor::timerCallback()
 {
     const double sr = juce::jmax (1.0, processorRef.getCurrentSampleRate());
+    if (! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey)) spaceHeld = false;
+    updatePreviewOutput();
     double playSec = 0.0;
 
     // Standalone audio callbacks advance a synthetic sample clock even when idle.
@@ -526,7 +690,7 @@ void VocalCompAudioProcessorEditor::timerCallback()
     else
         playSec = (double) processorRef.getPreviewPosition() / sr;
 
-    if (processorRef.isHostPlaying() || processorRef.isPreviewPlaying())
+    if (! ruler.isMouseButtonDown() && (processorRef.isHostPlaying() || processorRef.isPreviewPlaying()))
     {
         if (playSec > viewStartSec + viewSpanSec * 0.85)
             viewStartSec = juce::jmax (0.0, playSec - viewSpanSec * 0.15);
@@ -547,6 +711,14 @@ void VocalCompAudioProcessorEditor::timerCallback()
     updateViewRange();
 
     auto& engine = processorRef.getCompEngine();
+    const bool hasAudio = engine.getPlaybackLengthSamples() > 0;
+    transport.previewButton.setEnabled (hasAudio && ! processorRef.isHostPlaying());
+    transport.loopButton.setEnabled (hasAudio);
+    toolbar.clearCompButton.setEnabled (engine.hasCompAudio());
+    toolbar.autoAlignButton.setEnabled (engine.getNumTakes() > 1 && ! engine.getBacking().arrangement.isValid());
+    fitButton.setEnabled (hasAudio);
+    toolbar.exportButton.setEnabled (engine.hasCompAudio());
+    toolbar.saveDawButton.setEnabled (engine.hasCompAudio());
     toolbar.undoButton.setEnabled (engine.canUndo());
     toolbar.redoButton.setEnabled (engine.canRedo());
 
@@ -577,6 +749,13 @@ void VocalCompAudioProcessorEditor::timerCallback()
             break;
     }
 
+    if (engine.getNumTakes() == 0 && toolbar.projectButton.isVisible())
+        status = "Open MX9 or drop a saved Mixcraft project here";
+    else if (processorRef.isHostPlaying())
+        status = "Host playing   |   Stop the host to preview here";
+    else if (processorRef.isLoopEnabled())
+        status = "Loop  " + formatSongTime ((double) processorRef.getLoopStart() / sr) + " - "
+               + formatSongTime ((double) processorRef.getLoopEnd() / sr) + "   |   " + transportText;
     statusLabel.setText (status, juce::dontSendNotification);
     transport.setDisplay (playSec + (double) engine.getSongOffsetSamples() / juce::jmax (1.0, engine.getSampleRate()),
                           engine.hasTempo() ? engine.getBpm() : 0.0,
@@ -668,7 +847,12 @@ void VocalCompAudioProcessorEditor::rebuildLanes()
             juce::MessageManager::callAsync ([safe, i]
             {
                 if (safe != nullptr)
-                    safe->processorRef.getCompEngine().removeTake (i);
+                {
+                    auto& p = safe->processorRef;
+                    const int solo = p.getAuditionTake();
+                    if (solo >= i) p.setAuditionTake (solo == i ? -1 : solo - 1);
+                    p.getCompEngine().removeTake (i);
+                }
             });
         };
         lane->onColourClicked = [this, i] { cycleTakeColour (i); };
@@ -678,6 +862,7 @@ void VocalCompAudioProcessorEditor::rebuildLanes()
             for (auto* l : lanes)
                 l->refresh();
         };
+        lane->onSeek = compLane.onSeek;
         lane->onSwiped = [this] (int64_t a, int64_t b) { setLoopRange (a, b, false); };
         lane->snapSample = [this] (int64_t s) { return snap (s); };
         lane->onWheel = [this] (double anchorSec, const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -722,11 +907,14 @@ void VocalCompAudioProcessorEditor::fitProject()
 {
     viewStartSec = 0;
     const auto& engine = processorRef.getCompEngine();
-    transport.zoomSlider.setValue (1.02 * (double) engine.getPlaybackLengthSamples() / engine.getSampleRate(),
-                                   juce::dontSendNotification);
+    if (engine.getPlaybackLengthSamples() <= 0) return;
+    const double span = 1.02 * getCompEndSeconds();
+    transport.zoomSlider.setRange (0.25, juce::jmax (600.0, std::ceil (span)), 0.01);
+    transport.zoomSlider.setSkewFactorFromMidPoint (20.0);
+    transport.zoomSlider.setValue (span, juce::dontSendNotification);
     viewSpanSec = transport.zoomSlider.getValue();
     updateViewRange();
-    backingButton.setEnabled (false);
+    backingButton.setEnabled (! engine.getBacking().arrangement.isValid());
 }
 
 void VocalCompAudioProcessorEditor::pickMixcraftTracks (const juce::File& file)
@@ -779,8 +967,8 @@ void VocalCompAudioProcessorEditor::pickMixcraftTracks (const juce::File& file)
             juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Import failed", result.getErrorMessage());
         else
         {
-            safe->rebuildLanes();
             safe->fitProject();
+            safe->focusTransport();
         }
     }), true);
 }
@@ -797,7 +985,7 @@ void VocalCompAudioProcessorEditor::importFiles (const juce::Array<juce::File>& 
         if (processorRef.getCompEngine().importTake (f, sr))
             ++imported;
 
-    if (imported > 0)
+    if (imported > 0 && ! processorRef.getCompEngine().getBacking().arrangement.isValid())
         processorRef.getCompEngine().applyTimestampAlignment();
 
     if (imported == 0 && ! files.isEmpty())
@@ -817,18 +1005,19 @@ void VocalCompAudioProcessorEditor::chooseBackingFile()
         processorRef.getCompEngine().getBacking().file,
         "*.wav;*.aif;*.aiff;*.flac;*.mp3");
 
+    juce::Component::SafePointer<VocalCompAudioProcessorEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this, chooser] (const juce::FileChooser& fc)
+                          [safe, chooser] (const juce::FileChooser& fc)
                           {
                               const auto file = fc.getResult();
 
-                              if (file == juce::File{})
+                              if (safe == nullptr || file == juce::File{})
                                   return;
 
-                              const double sr = processorRef.getCurrentSampleRate() > 0.0
-                                                  ? processorRef.getCurrentSampleRate() : 44100.0;
+                              const double sr = safe->processorRef.getCurrentSampleRate() > 0.0
+                                                  ? safe->processorRef.getCurrentSampleRate() : 44100.0;
 
-                              if (! processorRef.getCompEngine().loadBacking (file, sr))
+                              if (! safe->processorRef.getCompEngine().loadBacking (file, sr))
                               {
                                   juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon,
                                                                           "Backing failed",
@@ -836,7 +1025,7 @@ void VocalCompAudioProcessorEditor::chooseBackingFile()
                                   return;
                               }
 
-                              processorRef.persistSession();
+                              safe->processorRef.persistSession();
                           });
 }
 
@@ -901,18 +1090,19 @@ void VocalCompAudioProcessorEditor::exportComp()
             .getChildFile ("VocalComp.wav"),
         "*.wav");
 
+    juce::Component::SafePointer<VocalCompAudioProcessorEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                           | juce::FileBrowserComponent::canSelectFiles
                           | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this, chooser] (const juce::FileChooser& fc)
+                          [safe, chooser] (const juce::FileChooser& fc)
                           {
                               auto file = fc.getResult();
 
-                              if (file == juce::File{})
+                              if (safe == nullptr || file == juce::File{})
                                   return;
 
                               // Pad back to song start so the file lines up when dropped at 0:00
-                              auto& engine = processorRef.getCompEngine();
+                              auto& engine = safe->processorRef.getCompEngine();
 
                               if (engine.exportComp (file, -engine.getSongOffsetSamples()))
                               {
@@ -1000,6 +1190,8 @@ void VocalCompAudioProcessorEditor::saveToDaw()
 
 bool VocalCompAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
+    if (files.size() == 1 && toolbar.projectButton.isVisible() && files[0].endsWithIgnoreCase (".mx9"))
+        return true;
     for (const auto& path : files)
         if (MixcraftBridge::isAudioFile (juce::File (path)))
             return true;
@@ -1009,6 +1201,11 @@ bool VocalCompAudioProcessorEditor::isInterestedInFileDrag (const juce::StringAr
 
 void VocalCompAudioProcessorEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
+    if (files.size() == 1 && toolbar.projectButton.isVisible() && files[0].endsWithIgnoreCase (".mx9"))
+    {
+        pickMixcraftTracks (juce::File (files[0]));
+        return;
+    }
     juce::Array<juce::File> arr;
 
     for (const auto& path : files)

@@ -25,6 +25,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    bool keyStateChanged (bool) override;
     bool keyPressed (const juce::KeyPress&) override;
 
 private:
@@ -47,6 +48,19 @@ private:
     void saveToDaw();
     void cycleTakeColour (int takeIndex);
     void togglePreview();
+    void toggleLoop (bool enabled);
+    void focusTransport();
+    void updatePreviewOutput();
+    struct PreviewOutput;
+    std::unique_ptr<PreviewOutput> output;
+    unsigned lastBlock = 0;
+    int stalledTicks = 0;
+    bool spaceHeld = false;
+    juce::ValueTree lastArrangement;
+    bool useWindowsOutput = false;
+    juce::TextButton outputButton { "Preview through Windows default audio" };
+    juce::TextButton clearLoopButton { "Clear Loop" };
+    juce::TextButton fitButton { "Fit" };
     void syncPreviewButton();
     void moveCursorTo (double seconds);
     double getCompEndSeconds() const;

@@ -132,10 +132,10 @@ void BackingLaneComponent::refresh()
     for (juce::Component* c : { (juce::Component*) &muteButton, (juce::Component*) &removeButton,
                                 (juce::Component*) &gainSlider })
         c->setEnabled (loaded);
-    removeButton.setEnabled (loaded && ! locked);
-    nudgeLeftButton.setEnabled (! locked);
-    nudgeRightButton.setEnabled (! locked);
-    setButton.setEnabled (! locked);
+    removeButton.setVisible (! locked);
+    nudgeLeftButton.setVisible (! locked);
+    nudgeRightButton.setVisible (! locked);
+    setButton.setVisible (! locked);
 
     repaint();
 }
@@ -167,6 +167,13 @@ void BackingLaneComponent::paint (juce::Graphics& g)
 
     auto& engine = processor.getCompEngine();
     const auto& backing = engine.getBacking();
+    if (backing.arrangement.isValid())
+    {
+        g.setColour (juce::Colour (0xffb8e9bf));
+        g.setFont (MixcraftStyle::font (12.0f, true));
+        g.drawText ("Locked  /  Preview only", getControlStripBounds().withTrimmedLeft (48),
+                    juce::Justification::centredLeft);
+    }
     const auto wave = getWaveBounds().toFloat();
 
     juce::Graphics::ScopedSaveState laneClip (g);
@@ -222,7 +229,7 @@ void BackingLaneComponent::paint (juce::Graphics& g)
     {
         g.setColour (juce::Colour (MixcraftStyle::textDim));
         g.setFont (MixcraftStyle::font (13.0f));
-        g.drawText ("Click to load a backing mix, or send it from Mixcraft on the top lane with your takes.",
+        g.drawText ("Click to load a backing track. Its audio is used only during preview.",
                     wave.reduced (12.0f, 0.0f), juce::Justification::centredLeft, true);
     }
 
@@ -250,6 +257,9 @@ void BackingLaneComponent::mouseDown (const juce::MouseEvent& e)
     if (getWaveBounds().contains (e.getPosition()) && onLoadClicked
         && (! processor.getCompEngine().hasBacking() || e.mods.isPopupMenu()))
         onLoadClicked();
+    else if (getWaveBounds().contains (e.getPosition()) && onSeek && ! e.mods.isPopupMenu())
+        onSeek (viewStartSec + (viewEndSec - viewStartSec) * (e.x - getWaveBounds().getX())
+                / juce::jmax (1, getWaveBounds().getWidth()));
 }
 
 void BackingLaneComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)

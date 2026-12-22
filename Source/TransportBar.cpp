@@ -14,7 +14,7 @@ TransportBar::TransportBar()
     previewButton.setTooltip ("Play / stop the comp (Space)");
     forwardButton.setTooltip ("Forward 5 seconds");
     endButton.setTooltip ("Go to the end of the comp");
-    loopButton.setTooltip ("Loop the last swipe / clicked comp region / ruler drag (L)");
+    loopButton.setTooltip ("Loop the ruler selection, last swipe or whole song (L)");
     loopButton.setClickingTogglesState (true);
 
     for (auto* b : { &homeButton, &rewindButton, &previewButton, &forwardButton, &endButton, &loopButton })
@@ -40,7 +40,7 @@ TransportBar::TransportBar()
     crossfadeSlider.setTextValueSuffix (" ms");
 
     setUpSlider (zoomSlider, zoomLabel, "Zoom");
-    zoomSlider.setRange (2.0, 600.0, 0.1);
+    zoomSlider.setRange (0.25, 600.0, 0.01);
     zoomSlider.setSkewFactorFromMidPoint (20.0);
     zoomSlider.setValue (30.0);
     zoomSlider.setTextValueSuffix (" s");
@@ -129,10 +129,11 @@ void TransportBar::resized()
     auto right = getLocalBounds().reduced (12, 16);
     right.removeFromLeft (getLcdBounds().getRight() + 12);
 
-    auto placeSlider = [&right] (juce::Label& label, juce::Slider& slider)
+    const int sliderWidth = juce::jmin (170, right.getWidth() / 2 - 82);
+    auto placeSlider = [&right, sliderWidth] (juce::Label& label, juce::Slider& slider)
     {
         label.setBounds (right.removeFromLeft (70));
-        slider.setBounds (right.removeFromLeft (170));
+        slider.setBounds (right.removeFromLeft (sliderWidth));
         right.removeFromLeft (12);
     };
 

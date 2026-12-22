@@ -27,7 +27,8 @@ public:
     void mouseUp (const juce::MouseEvent& e) override;
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
-    std::function<void(int /*regionIndex*/)> onRegionClicked;
+    std::function<void(int64_t)> onSeek;
+    std::function<void(int)> onLoopRegion;
     std::function<int64_t(int64_t)> snapSample;
     std::function<void(double, const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
 

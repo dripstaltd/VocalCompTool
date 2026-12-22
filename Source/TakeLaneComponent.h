@@ -38,6 +38,7 @@ public:
     std::function<void()> onDeleteClicked;
     std::function<void()> onAuditionToggled;
     /** Called after a swipe with the selected range (used as the loop range). */
+    std::function<void(int64_t)> onSeek;
     std::function<void(int64_t, int64_t)> onSwiped;
     std::function<int64_t(int64_t)> snapSample;
     std::function<void(double /*anchorSec*/, const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;

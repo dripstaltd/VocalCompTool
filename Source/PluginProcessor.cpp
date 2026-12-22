@@ -15,7 +15,12 @@ VocalCompAudioProcessor::~VocalCompAudioProcessor() = default;
 void VocalCompAudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
 {
     if (sampleRate != compEngine.getSampleRate() && compEngine.getBacking().arrangement.isValid())
+    {
+        const double ratio = sampleRate / compEngine.getSampleRate();
         compEngine.fromValueTree (compEngine.toValueTree(), sampleRate);
+        setLoopRange (std::llround (ratio * (double) getLoopStart()), std::llround (ratio * (double) getLoopEnd()));
+        setPreviewStartPosition (std::llround (ratio * (double) getPreviewStartPosition()));
+    }
     currentSampleRate = sampleRate;
     compEngine.setSampleRate (sampleRate);
 }
@@ -57,7 +62,10 @@ void VocalCompAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
         }
     }
 
+    ++hostBlocks;
     hostPlaying.store (playing);
+    if (playing)
+        previewPlaying.store (false);
     playheadSample.store (position);
 
     // On an existing vocal track leave the input alone until the first swipe.
@@ -70,19 +78,24 @@ void VocalCompAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     if (playing)
     {
         // The host is already playing the backing; only add the comp
-        previewPlaying.store (false);
         compEngine.render (buffer, position, numSamples);
         return;
     }
 
-    if (! previewPlaying.load())
-        return;
+    if (! previewOutput.load())
+        renderPreviewBlock (buffer, 0, numSamples);
+}
 
-    auto pos = previewSample.load();
+void VocalCompAudioProcessor::renderPreviewBlock (juce::AudioBuffer<float>& buffer, int start, int numSamples)
+{
+    if (! previewPlaying.load()) return;
+    auto initial = previewSample.load();
+    auto pos = initial;
     const auto ls = loopStart.load();
-    const auto le = loopEnd.load();
-    const bool looping = loopEnabled.load() && le > ls;
     const auto end = compEngine.getPlaybackLengthSamples();
+    const auto le = juce::jmin (end, loopEnd.load());
+    const bool looping = loopEnabled.load() && le > ls;
+    bool finished = false;
     int done = 0;
 
     while (done < numSamples)
@@ -92,18 +105,21 @@ void VocalCompAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
 
         if (! looping && pos >= end)
         {
-            previewPlaying.store (false);
+            finished = true;
             pos = previewStartSample.load();
             break;
         }
 
         const int chunk = (int) juce::jmin<int64_t> (numSamples - done, (looping ? le : end) - pos);
-        renderPreview (buffer, pos, chunk, done);
+        renderPreview (buffer, pos, chunk, start + done);
         pos += chunk;
         done += chunk;
     }
 
-    previewSample.store (pos);
+    if (looping && pos >= le) pos = ls;
+    // A seek or stop from the editor during this block takes precedence.
+    if (previewPlaying.load() && previewSample.compare_exchange_strong (initial, pos) && finished)
+        previewPlaying.store (false);
 }
 
 void VocalCompAudioProcessor::renderPreview (juce::AudioBuffer<float>& buffer, int64_t timelinePos,
@@ -125,8 +141,7 @@ void VocalCompAudioProcessor::setPreviewStartPosition (int64_t sample) noexcept
     sample = juce::jmax<int64_t> (0, sample);
     previewStartSample.store (sample);
 
-    if (! previewPlaying.load())
-        previewSample.store (sample);
+    previewSample.store (sample);
 }
 
 void VocalCompAudioProcessor::setPreviewPlaying (bool shouldPlay)
@@ -134,7 +149,11 @@ void VocalCompAudioProcessor::setPreviewPlaying (bool shouldPlay)
     if (shouldPlay)
     {
         const bool looping = loopEnabled.load() && hasLoopRange();
-        previewSample.store (looping ? loopStart.load() : previewStartSample.load());
+        auto cue = previewStartSample.load();
+        if (looping && (cue < loopStart.load() || cue >= loopEnd.load()))
+            cue = loopStart.load();
+        if (cue >= compEngine.getPlaybackLengthSamples()) cue = 0;
+        setPreviewStartPosition (cue);
         previewPlaying.store (true);
     }
     else
@@ -547,6 +566,10 @@ VocalCompAudioProcessor::SaveTarget VocalCompAudioProcessor::getSaveTarget() con
 void VocalCompAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto tree = compEngine.toValueTree();
+    tree.setProperty ("cueSeconds", (double) getPreviewStartPosition() / currentSampleRate, nullptr);
+    tree.setProperty ("loopIn", (double) getLoopStart() / currentSampleRate, nullptr);
+    tree.setProperty ("loopOut", (double) getLoopEnd() / currentSampleRate, nullptr);
+    tree.setProperty ("loopOn", isLoopEnabled(), nullptr);
     tree.setProperty ("sessionFile", sessionFile.getFullPathName(), nullptr);
     tree.setProperty ("mixcraftReturnFile", mixcraftReturnFile.getFullPathName(), nullptr);
 
@@ -561,6 +584,14 @@ void VocalCompAudioProcessor::setStateInformation (const void* data, int sizeInB
         auto tree = juce::ValueTree::fromXml (*xml);
         compEngine.fromValueTree (tree, currentSampleRate > 0.0 ? currentSampleRate : 44100.0);
 
+        setPreviewPlaying (false);
+        const auto toSamples = [&] (const char* property) {
+            return juce::jlimit<int64_t> (0, compEngine.getPlaybackLengthSamples(),
+                std::llround ((double) tree.getProperty (property, 0.0) * currentSampleRate));
+        };
+        setPreviewStartPosition (toSamples ("cueSeconds"));
+        setLoopRange (toSamples ("loopIn"), toSamples ("loopOut"));
+        setLoopEnabled (hasLoopRange() && (bool) tree.getProperty ("loopOn", false));
         const juce::String sessionPath = tree.getProperty ("sessionFile").toString();
         const juce::String returnPath = tree.getProperty ("mixcraftReturnFile").toString();
 

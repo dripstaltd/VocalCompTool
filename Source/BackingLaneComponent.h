@@ -29,6 +29,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
+    std::function<void(double)> onSeek;
     std::function<void()> onLoadClicked;
     std::function<void()> onSetPositionClicked;
     std::function<void(double, const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;

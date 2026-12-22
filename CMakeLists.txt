@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VocalComp VERSION 1.1.0)
+project(VocalComp VERSION 1.1.1)
+
+# Keep the Windows release usable on machines without the development runtime.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +41,7 @@ set(VOCALCOMP_COMMON_DEFINITIONS
 
 #==============================================================================
 # Vocal Comp - the comping editor (VST3 + standalone external editor)
+option(VOCALCOMP_INSTALL_AFTER_BUILD "Install the main VST3 into the system folder" ON)
 juce_add_plugin(VocalComp
     COMPANY_NAME "BenjaAudio"
     BUNDLE_ID com.benjaaudio.vocalcomp
@@ -44,7 +50,7 @@ juce_add_plugin(VocalComp
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${VOCALCOMP_INSTALL_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE Bnja
     PLUGIN_CODE Vcmp
     FORMATS VST3 Standalone

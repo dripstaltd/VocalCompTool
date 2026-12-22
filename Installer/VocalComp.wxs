@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Vocal Comp VST3" Language="1033" Version="$(var.Version)"
+           Manufacturer="BenjaAudio" UpgradeCode="19B07AEE-4D1A-49BA-8180-F41C3E38BDAC">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Vocal Comp is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+    <Property Id="REBOOT" Value="ReallySuppress"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/dripstaltd/VocalCompTool"/>
+    <Icon Id="VocalComp.ico" SourceFile="$(var.Bundle)\Plugin.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="VocalComp.ico"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="CommonFiles64Folder">
+        <Directory Id="VST3" Name="VST3">
+          <Directory Id="Bundle" Name="Vocal Comp.vst3">
+            <Component Id="IconFile" Guid="*" Win64="yes">
+              <File Source="$(var.Bundle)\Plugin.ico" KeyPath="yes"/>
+            </Component>
+            <Component Id="DesktopIni" Guid="*" Win64="yes">
+              <File Source="$(var.Bundle)\desktop.ini" KeyPath="yes" Hidden="yes" System="yes"/>
+            </Component>
+            <Directory Id="Contents" Name="Contents">
+              <Directory Id="Win64" Name="x86_64-win">
+                <Component Id="Effect" Guid="*" Win64="yes">
+                  <File Id="Plugin" Source="$(var.Bundle)\Contents\x86_64-win\Vocal Comp.vst3" KeyPath="yes"/>
+                </Component>
+              </Directory>
+              <Directory Id="Resources" Name="Resources">
+                <Component Id="ModuleInfo" Guid="*" Win64="yes">
+                  <File Source="$(var.Bundle)\Contents\Resources\moduleinfo.json" KeyPath="yes"/>
+                </Component>
+              </Directory>
+            </Directory>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="Vendor" Name="BenjaAudio">
+          <Directory Id="Docs" Name="Vocal Comp">
+            <Component Id="Readme" Guid="*" Win64="yes">
+              <File Source="$(var.Readme)" KeyPath="yes"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Vocal Comp" Level="1">
+      <ComponentRef Id="Effect"/><ComponentRef Id="ModuleInfo"/><ComponentRef Id="IconFile"/>
+      <ComponentRef Id="DesktopIni"/><ComponentRef Id="Readme"/>
+    </Feature>
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9"/>
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12"/>
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="10" Bold="yes"/>
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/>
+      <DialogRef Id="CancelDlg"/>
+      <DialogRef Id="ErrorDlg"/>
+      <DialogRef Id="FatalError"/>
+      <DialogRef Id="FilesInUse"/>
+      <DialogRef Id="PrepareDlg"/>
+      <DialogRef Id="ProgressDlg"/>
+      <DialogRef Id="ResumeDlg"/>
+      <DialogRef Id="UserExit"/>
+      <DialogRef Id="MaintenanceWelcomeDlg"/>
+      <DialogRef Id="MaintenanceTypeDlg"/>
+      <DialogRef Id="VerifyReadyDlg"/>
+      <DialogRef Id="ExitDialog"/>
+      <Dialog Id="InstallVocalComp" Width="370" Height="222" Title="Vocal Comp Setup">
+        <Control Id="Header" Type="Text" X="20" Y="20" Width="330" Height="24" Text="{\WixUI_Font_Bigger}Vocal Comp $(var.Version)   /   Windows x64"/>
+        <Control Id="Info" Type="Text" X="20" Y="55" Width="330" Height="42" Text="Save your song and close Mixcraft or any other host using Vocal Comp before continuing. Setup will install the VST3 effect for all users."/>
+        <Control Id="Path" Type="Text" X="20" Y="102" Width="330" Height="30" Text="[Bundle]"/>
+        <Control Id="NextStep" Type="Text" X="20" Y="135" Width="330" Height="30" Text="After installation, open Vocal Comp on your vocal track and click Open MX9. Click Guide for a walkthrough."/>
+        <Control Id="Line" Type="Line" X="0" Y="173" Width="370" Height="0"/>
+        <Control Id="Install" Type="PushButton" X="194" Y="186" Width="76" Height="22" Default="yes" ElevationShield="yes" Text="Install">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="275" Y="186" Width="76" Height="22" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="InstallVocalComp" Before="ExecuteAction">NOT Installed AND NOT PATCH AND NOT RESUME</Show>
+      </InstallUISequence>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+    </UI>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <UIRef Id="WixUI_Common"/>
+  </Product>
+</Wix>

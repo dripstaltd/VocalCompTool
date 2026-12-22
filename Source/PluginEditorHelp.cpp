@@ -9,7 +9,7 @@ namespace
         enum Stop
         {
             welcome, importTakes, takeRows, swipe, compStrip, backingRow, backingSet, timeline, preview,
-            loop, solo, snap, autoAlign, undo, saveToDaw, exportWav, helpAgain
+            loop, solo, snap, autoAlign, undo, saveToDaw, exportWav, fit, navigate, helpAgain
         };
     }
 }
@@ -21,22 +21,10 @@ void VocalCompAudioProcessorEditor::setUpHelp()
 
     std::vector<GuidedTour::Step> steps (stop::helpAgain + 1);
 
-    steps[stop::welcome] = { "Hi! This is Vocal Comp",
-                       "When you sing a song lots of times, each try is called a take. "
-                       "Vocal Comp helps you pick the best bits from every take and glue them into one great song.\n\n"
-                       "Let's look around. Press Next (or the right arrow key).",
-                       nullptr, nullptr };
-
     steps[stop::importTakes] = { "Bring in your singing",
                            "Click the folder button (or +Take) to pick your singing recordings. Each one gets its own row.\n\n"
                            "Came from Mixcraft with Vocal Comp Link? Then your takes are already here!",
                            self (toolbar.importButton), nullptr };
-
-    steps[stop::takeRows] = { "These are your takes",
-                        "Each coloured row is one try at singing. The wiggly shape is your voice: "
-                        "big wiggles are loud, flat bits are quiet.",
-                        [this, firstLane]() -> juce::Component* { if (auto* l = firstLane()) return l; return &laneViewport; },
-                        nullptr };
 
     steps[stop::swipe] = { "Pick the best bits",
                      "Hold the mouse button down on a row and drag sideways over the part you like, then let go. "
@@ -49,11 +37,6 @@ void VocalCompAudioProcessorEditor::setUpHelp()
                          return c.getLocalBounds();
                      } };
 
-    steps[stop::compStrip] = { "Your finished song",
-                         "This strip shows which take is used where. Each colour is a take.\n\n"
-                         "Drag the line between two colours to move where they swap. Right-click a block to change it.",
-                         self (compLane), nullptr };
-
     steps[stop::backingRow] = { "The music",
                           "Put your song's music here (without the singing) so you can hear if the singing is in time.\n\n"
                           "Click this row, or the Backing button, to add it.",
@@ -64,36 +47,14 @@ void VocalCompAudioProcessorEditor::setUpHelp()
                           "in the song. Or press -10 / +10 to slide the music a tiny bit.",
                           [this]() -> juce::Component* { return &backingLane.getSetButton(); }, nullptr };
 
-    steps[stop::timeline] = { "The timeline",
-                        "This shows the time and the bar numbers.\n\n"
-                        "Click it to choose where to start listening. Drag along it to make a loop.",
-                        self (ruler), nullptr };
-
-    steps[stop::preview] = { "Listen!",
-                       "Click Play (or press the Space bar) to hear your song. Click Stop to stop.",
-                       self (transport.previewButton), nullptr };
-
-    steps[stop::loop] = { "Play it again and again",
-                    "Turn on the Loop button to hear the same bit over and over while you choose. Press L to switch it on or off.",
-                    self (transport.loopButton), nullptr };
-
     steps[stop::solo] = { "Hear just one take",
-                    "Press solo on a row to hear only that take. Press solo again to go back to your finished song.",
+                    "Use solo to preview one take with the backing before you swipe. Click solo again to hear the comp.",
                     [firstLane]() -> juce::Component* { if (auto* l = firstLane()) return &l->getSoloButton(); return nullptr; },
                     nullptr };
 
     steps[stop::snap] = { "Snap to the beat",
                     "Turn on Snap and your picks jump neatly onto the beat. Hold Alt when you want to pick freely.",
                     self (toolbar.snapButton), nullptr };
-
-    steps[stop::autoAlign] = { "Make the takes line up",
-                         "If your takes start at different times, Auto-Align slides them so they match Take 1.\n\n"
-                         "Use -10 / +10 on a row to fine-tune.",
-                         self (toolbar.autoAlignButton), nullptr };
-
-    steps[stop::undo] = { "The oops button",
-                    "Made a mistake? Click the Undo arrow (or press Ctrl+Z). The Redo arrow brings it back.",
-                    self (toolbar.undoButton), nullptr };
 
     steps[stop::saveToDaw] = { "Send it home",
                          "When it sounds great, click Save to DAW. Your finished singing goes back to Mixcraft.",
@@ -112,7 +73,7 @@ void VocalCompAudioProcessorEditor::setUpHelp()
     if (toolbar.projectButton.isVisible())
     {
         steps[stop::importTakes] = { "Open your Mixcraft 9 project",
-            "Save in Mixcraft. Put Vocal Comp first on the vocal track, then click Open MX9. "
+            "Save in Mixcraft. Add Vocal Comp first on the vocal track. Click Open MX9 or drop your .mx9 file here. "
             "Choose the vocal track and the separate backing track. All occupied take lanes load together.",
             self (toolbar.projectButton), nullptr };
         steps[stop::backingRow] = { "Backing preview",
@@ -126,6 +87,35 @@ void VocalCompAudioProcessorEditor::setUpHelp()
             "then save your Mixcraft project. Bypass the effect to hear the original lanes.",
             self (toolbar.saveDawButton), nullptr };
     }
+    steps[stop::welcome] = { "Build a vocal comp",
+        "Choose a phrase from each take, then listen to the result with your backing. "
+        "Use Next and Back to explore the controls. Esc closes this guide.", nullptr, nullptr };
+    steps[stop::takeRows] = { "One row per occupied lane",
+        "Click a waveform to move the cue. Drag across a phrase to choose it. "
+        "Scroll the lane list to see more takes.", self (laneViewport), nullptr };
+    steps[stop::compStrip] = { "Edit the comp",
+        "Drag the edge of a block to adjust a join. Right-click a block to switch takes, "
+        "loop the region or delete it. Gaps play silence after the first swipe.", self (compLane), nullptr };
+    steps[stop::timeline] = { "Click to seek",
+        "Click the ruler, backing, comp or a take. During preview the sound jumps to that point and keeps playing. "
+        "Click outside a loop to leave it.", self (ruler), nullptr };
+    steps[stop::preview] = { "Start and stop",
+        "Stop Mixcraft first. Click inside the editor and press Space or use Play. Stop returns to your cue. "
+        "If Mixcraft pauses audio processing, the bottom bar offers Windows preview output.", self (transport.previewButton), nullptr };
+    steps[stop::loop] = { "Repeat a section",
+        "Drag left or right on the ruler to set a loop. Press Space to hear it. Swipe different takes while it repeats. "
+        "L toggles the loop. Clear Loop removes the range. Esc also exits solo.", self (ruler), nullptr };
+    steps[stop::autoAlign] = { "Check timing",
+        "MX9 lanes already follow the saved timeline. For loose files use Auto-Align. "
+        "Nudge a take by 10 ms or hold Shift for 1 ms. Reset Offsets undoes manual shifts.", self (toolbar.resetOffsetsButton), nullptr };
+    steps[stop::undo] = { "Undo and redo", "Ctrl+Z undoes an edit. Ctrl+Y restores it. "
+        "Clear Comp removes the chosen phrases and keeps the takes.", self (toolbar.undoButton), nullptr };
+    steps[stop::fit] = { "Fit the song",
+        "Use Fit or F to see the full song. Roll the wheel over a waveform to zoom at the pointer. "
+        "Hold Shift and scroll to pan.", self (fitButton), nullptr };
+    steps[stop::navigate] = { "Find a join",
+        "Left and Right move to edit boundaries. Home and End jump to song limits. "
+        "Use the transport arrows to skip five seconds.", self (transport), nullptr };
     tour.setSteps (std::move (steps));
 
     std::vector<LearnPanel::Lesson> lessons;
@@ -179,15 +169,12 @@ void VocalCompAudioProcessorEditor::setUpHelp()
                          "Quick swap: click the timeline above a bit, then press 1 for Take 1, 2 for Take 2, and so on.",
                          stop::swipe });
 
-    lessons.push_back ({ "Listen to it",
-                         "Listen often - your ears are the best judge.",
-                         { "Click the timeline where you want to start.",
-                           "Press the Space bar (or Play) to play.",
-                           "Press the Space bar again to stop.",
-                           "Turn on Loop (or press L) to hear a bit again and again.",
-                           "Press S on a row to hear just that one take." },
-                         "Drag along the timeline to choose exactly which bit loops.",
-                         stop::preview });
+    lessons.push_back ({ "Preview and loop", "Stop Mixcraft, then click inside the editor.",
+        { "Click any waveform or ruler to seek. Space starts or stops.",
+          "Drag on the ruler to set a repeating range. Hold Alt for a free selection.",
+          "Press L to toggle the loop. Esc clears it and solo.",
+          "Right-click a comp block and choose Loop this region." },
+        "If the playhead stalls, choose Windows preview output in the bottom bar.", stop::loop });
 
     lessons.push_back ({ "Fix and tidy up",
                          "Nothing you do here can break your recordings. You can always change your mind.",
@@ -198,13 +185,11 @@ void VocalCompAudioProcessorEditor::setUpHelp()
                          "Your original take files are never changed.",
                          stop::compStrip });
 
-    lessons.push_back ({ "Make things line up",
-                         "Sometimes takes start at slightly different times. Here is how to fix that.",
-                         { "Click Auto-Align. It slides every take to match Take 1.",
-                           "Still a little off? Press -10 or +10 on that row.",
-                           "Hold Shift while pressing for tiny steps.",
-                           "Turn on Snap to make your picks jump onto the beat." },
-                         {}, stop::autoAlign });
+    lessons.push_back ({ "Timing and zoom", "Keep imported MX9 timing or adjust a take manually.",
+        { "Use Fit or F to show the full song.", "Scroll to zoom. Shift + scroll pans.",
+          "Press S for beat snapping. Hold Alt to bypass it.",
+          "Use -10 or +10 to shift a lane. Hold Shift for 1 ms steps." },
+        "Auto-Align is available for loose recordings.", stop::fit });
 
     lessons.push_back ({ "Send it back to Mixcraft",
                          "When your comp sounds great, send it back to your song.",
@@ -216,17 +201,12 @@ void VocalCompAudioProcessorEditor::setUpHelp()
                          "(never the backing) - then close Vocal Comp so Mixcraft loads it again.",
                          stop::saveToDaw });
 
-    lessons.push_back ({ "Keyboard shortcuts",
-                         "Keys that make comping faster. Click the window first so it hears the keys.",
-                         { "Space - play or stop.",
-                           "L - loop on or off.",
-                           "1 to 9 - use that take for the bit under the playhead.",
-                           "Up / Down arrows - try the take above or below.",
-                           "Delete - remove the bit under the playhead.",
-                           "Ctrl+Z - undo.   Ctrl+Y - redo.",
-                           "Home - go back to the start.",
-                           "F1 - open these lessons." },
-                         {}, -1 });
+    lessons.push_back ({ "Keyboard shortcuts", "Click the timeline to focus Vocal Comp.",
+        { "Space plays or stops. L toggles loop. Esc clears loop and solo.",
+          "Home and End go to the limits. Left and Right jump to edits.",
+          "1 to 9 or Up and Down change the take in the current block.",
+          "Delete removes a block. Ctrl+Z undoes and Ctrl+Y redoes.",
+          "F fits the song. S toggles snap. F1 opens Learn." }, {}, stop::navigate });
 
     if (toolbar.projectButton.isVisible())
     {

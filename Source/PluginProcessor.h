@@ -58,7 +58,11 @@ public:
     void setPreviewStartPosition (int64_t sample) noexcept;
     int64_t getPreviewStartPosition() const noexcept { return previewStartSample.load(); }
 
-    void setPreviewPosition (int64_t sample) noexcept { previewSample.store (sample); }
+    // A host can suspend processBlock while stopped. The editor may then
+    // supply an output clock until the host starts transporting again.
+    unsigned getHostBlockCount() const noexcept { return hostBlocks.load(); }
+    void usePreviewOutput (bool active) { previewOutput.store (active); }
+    void renderPreviewBlock (juce::AudioBuffer<float>&, int start, int count);
     int64_t getPreviewPosition() const noexcept { return previewSample.load(); }
 
     /** Where keyboard comping acts: the moving preview position, or the cue when stopped. */
@@ -136,6 +140,8 @@ private:
     std::atomic<int> hostBeats { 4 };
     std::atomic<int64_t> playheadSample { 0 };
     std::atomic<bool> hostPlaying { false };
+    std::atomic<unsigned> hostBlocks { 0 };
+    std::atomic<bool> previewOutput { false };
     std::atomic<bool> previewPlaying { false };
     std::atomic<int64_t> previewSample { 0 };
     std::atomic<int64_t> previewStartSample { 0 };

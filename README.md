@@ -1,11 +1,21 @@
-# Vocal Comp — swipe-comping for Mixcraft (and other DAWs)
+# Vocal Comp for Mixcraft 9
 
-Logic-style take lanes and swipe-comping for Mixcraft 9 (and other DAWs that lack a fluid take-folder workflow).
+Build a vocal track by swiping across phrases in recorded takes. The Windows x64 VST3 imports the lanes from a saved Mixcraft 9 project and plays your comp directly on the vocal track.
+
+**[Download the Windows installer](https://github.com/dripstaltd/VocalCompTool/releases/latest)** · [Installation and controls](Installer/README.txt)
+
+Save your work and close Mixcraft before running the MSI. It installs the standard Vocal Comp VST3 for all users. Reopen 64-bit Mixcraft and rescan effects if needed. The MSI is unsigned. For manual installation, use the ZIP instead and copy the complete `Vocal Comp.vst3` folder into `C:\Program Files\Common Files\VST3\`.
+
+## Preview and loop
+
+Stop Mixcraft and click inside the editor. Solo a take to hear it with the backing before your first swipe. Press **Space** to start or stop preview. Click the ruler or a waveform to seek without interrupting playback. Drag the ruler in either direction to loop a section. The loop stays in place while you swipe different takes. **L** toggles the loop and **Esc** clears it and exits solo.
+
+If Mixcraft suspends processing while stopped, the bottom bar offers **Preview through Windows default audio**. Check the default device and listening level before selecting it. Mixcraft playback takes priority. Use **Guide** for a walkthrough or **F1** for lessons.
 
 ## Mixcraft 9 Recording Studio
 
 1. Save the project with the backing on its own audio track and the takes in lanes on a second track.
-2. Insert **Vocal Comp** (regular VST3) as the first effect on the vocal track. Click **Open MX9** and select the saved project.
+2. Insert **Vocal Comp** (regular VST3) as the first effect on the vocal track. Click **Open MX9** and select the saved project, or drop the .mx9 file onto the editor.
 3. Check **Vocal takes** and **Backing (preview only)**, then click **Load lanes**. No sends or highlighting are needed. Every occupied lane on the chosen track becomes one row.
 4. Swipe to choose phrases. With Mixcraft stopped, use the editor's Play button for a preview with the locked backing. When Mixcraft plays, its backing track provides the music.
 5. Click **Save to DAW**, then save the project in Mixcraft with **Ctrl+S**. The VST plays the comp directly on the vocal track. Bypass it to hear the originals. Export WAV if you want a separate vocal file starting at song time zero.
@@ -130,15 +140,19 @@ the backing lane's **Set...** and nudge buttons still work.
 | Comp a phrase | Drag across a take lane |
 | Switch the take under the playhead | `1`–`9`, or `Up` / `Down` |
 | Delete the region under the playhead | `Delete` |
-| Preview / stop | `Space` (or **Preview**) |
-| Loop | `L` / **Loop**. The range comes from the last swipe, a clicked comp region, or a ruler drag |
-| Audition one take raw | **S** on the lane |
+| Preview / stop | `Space` (or **Play**) |
+| Loop | `L` / **Loop**. Drag the ruler, swipe a phrase, or right-click a block and select **Loop this region** |
+| Audition one take raw | **solo** on the lane |
 | Move an edit point | Drag a boundary in the **Comp** lane |
 | Change a region's take / delete | Right-click it in the **Comp** lane |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
-| Snap to beats | **Snap** (needs a tempo; hold `Alt` to bypass) |
-| Line up the backing | Backing lane `-10` / `+10` (Shift 1 ms, Ctrl 100 ms) or **Set...** |
+| Snap to beats | **Snap** or `S` with a tempo. Hold `Alt` to bypass |
+| Line up the backing | For manual files use `-10` / `+10` or **Set...**. MX9 backing is locked |
 | Zoom / pan | Mouse wheel / Shift + wheel |
+| Fit the whole song | **Fit** or `F` |
+| Previous / next edit | Left / Right |
+| Start / end | Home / End |
+| Clear loop and solo | Esc |
 
 The backing track is preview-only: it is never written into the comp, and when a host is playing
 (VST3 mode) the host provides the backing instead.
@@ -187,6 +201,19 @@ Unit tests:
 cmake --build build --config Release --target VocalCompTests
 .\build\VocalCompTests_artefacts\Release\VocalCompTests.exe
 ```
+
+## Build the Windows installer
+
+Use PowerShell with a 64-bit MSVC toolchain, CMake and the [WiX 3.14.1 binaries](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Extract the WiX binaries under `build/wix314`. These commands leave the installed VST3 untouched.
+
+```powershell
+cmake -S . -B build -A x64 -DVOCALCOMP_INSTALL_AFTER_BUILD=OFF
+cmake --build build --config Release --target VocalComp_VST3 VocalCompTests MixcraftCheck
+.\build\VocalCompTests_artefacts\Release\VocalCompTests.exe
+.\Installer\Package.ps1
+```
+
+The MSI, ZIP, readme and SHA-256 checksums appear in `build/release-<version>`. For a local integration check, run `build\Release\MixcraftCheck.exe` with an absolute .mx9 path and the vocal and backing audio track numbers. An optional fourth argument saves editor previews as PNG files. Use a test project with audio on the first occupied lane.
 
 ## Project layout
 

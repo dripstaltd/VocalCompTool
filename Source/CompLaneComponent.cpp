@@ -83,7 +83,7 @@ void CompLaneComponent::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (MixcraftStyle::textDim));
     g.setFont (MixcraftStyle::font (12.0f));
-    g.drawText (juce::String (engine.getNumRegions()) + " regions - drag edges, right-click",
+    g.drawText (juce::String (engine.getNumRegions()) + (engine.getNumRegions() == 1 ? " region" : " regions") + " - right-click to edit",
                 juce::Rectangle<int> (14, 28, header.getWidth() - 20, 18), juce::Justification::centredLeft, true);
 
     g.setColour (juce::Colour (MixcraftStyle::separator));
@@ -160,8 +160,7 @@ void CompLaneComponent::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (regionUnderMouse >= 0 && onRegionClicked)
-        onRegionClicked (regionUnderMouse);
+    if (onSeek) onSeek (xToSample ((float) e.x));
 }
 
 void CompLaneComponent::mouseDrag (const juce::MouseEvent& e)
@@ -225,8 +224,8 @@ void CompLaneComponent::showRegionMenu (int regionIndex)
 
                             if (result >= 100)
                                 eng.assignTakeAt (mid, result - 100);
-                            else if (result == 1 && safe->onRegionClicked)
-                                safe->onRegionClicked (regionIndex);
+                            else if (result == 1 && safe->onLoopRegion && regionIndex < eng.getNumRegions())
+                                safe->onLoopRegion (regionIndex);
                             else if (result == 2)
                                 eng.removeRegion (regionIndex);
                         });

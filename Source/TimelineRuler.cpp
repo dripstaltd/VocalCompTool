@@ -31,7 +31,7 @@ void TimelineRuler::setLoopRange (double startSec, double endSec, bool enabled)
 double TimelineRuler::xToSeconds (float x) const
 {
     const double span = viewEndSec - viewStartSec;
-    return viewStartSec + ((double) x / (double) juce::jmax (1, getWidth())) * span;
+    return viewStartSec + ((double) juce::jlimit (0.0f, (float) getWidth(), x) / (double) juce::jmax (1, getWidth())) * span;
 }
 
 float TimelineRuler::secondsToX (double sec) const
@@ -58,7 +58,16 @@ void TimelineRuler::paint (juce::Graphics& g)
         {
             const float x1 = secondsToX (a), x2 = secondsToX (b);
             g.setColour (juce::Colour (MixcraftStyle::active).withAlpha ((loopEnabled || draggingLoop) ? 0.75f : 0.3f));
-            g.fillRect (juce::Rectangle<float> (x1, 2.0f, juce::jmax (1.0f, x2 - x1), 8.0f));
+            const float width = juce::jmax (1.0f, x2 - x1);
+            g.fillRect (juce::Rectangle<float> (x1, 2.0f, width, 8.0f));
+            if (loopEnabled || draggingLoop)
+            {
+                g.setColour (juce::Colour (0xff58baff).withAlpha (0.24f));
+                g.fillRect (x1, 10.0f, width, stripY - 10.0f);
+                g.setColour (juce::Colour (0xff76caff));
+                for (float x : { x1, x2 })
+                    g.fillRect (x, 2.0f, 2.0f, stripY - 2.0f);
+            }
         }
     }
 
@@ -175,7 +184,7 @@ void TimelineRuler::mouseUp (const juce::MouseEvent& e)
         auto a = juce::jmax (0.0, juce::jmin (dragStartSec, dragEndSec));
         auto b = juce::jmax (dragStartSec, dragEndSec);
 
-        if (snapSeconds != nullptr)
+        if (snapSeconds != nullptr && ! e.mods.isAltDown())
         {
             a = snapSeconds (a);
             b = snapSeconds (b);

@@ -1113,7 +1113,7 @@ void CompEngine::fromValueTree (const juce::ValueTree& tree, double targetSample
     auto rescale = [scale] (const juce::var& v) { return (int64_t) std::llround ((double) (juce::int64) v * scale); };
 
     sampleRate = workRate;
-    crossfadeSamples.store ((int) tree.getProperty ("crossfade", defaultCrossfadeSamples));
+    crossfadeSamples.store ((int) rescale (tree.getProperty ("crossfade", defaultCrossfadeSamples)));
     songOffsetSamples.store (rescale (tree.getProperty ("songOffset", (juce::int64) 0)));
     bpm = (double) tree.getProperty ("bpm", 0.0);
     timeSigNumerator = (int) tree.getProperty ("tsNum", 4);
