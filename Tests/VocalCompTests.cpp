@@ -182,6 +182,32 @@ public:
             expectEquals ((int) e.getTake (0)->offsetSamples, 0);
         }
 
+        beginTest ("Up / Down moves only the selected part");
+        {
+            CompEngine e;
+            expect (e.importTake (takeA, testRate) && e.importTake (takeB, testRate) && e.importTake (takeC, testRate));
+
+            e.swipeSelect (0, 0, 1000);
+            e.swipeSelect (1, 1000, 2000);
+            e.swipeSelect (2, 2000, 3000);
+            e.swipeSelect (0, 1200, 1800);   // last defined part
+
+            expect (e.stepSelectedPart (1));
+            expectEquals (e.getActiveTakeAt (1500), 1);   // merges with its neighbour but stays selected
+            expect (e.stepSelectedPart (1));
+            expectEquals (e.getActiveTakeAt (1500), 2);
+            expectEquals (e.getActiveTakeAt (1100), 1);   // neighbour keeps its take
+            expectEquals (e.getActiveTakeAt (500), 0);
+
+            e.selectRegion (e.getRegionIndexAt (500));
+            expect (e.stepSelectedPart (-1));
+            expectEquals (e.getActiveTakeAt (500), 2);
+            expectEquals (e.getActiveTakeAt (1500), 2);
+
+            e.removeRegion (e.getRegionIndexAt (500));
+            expect (! e.stepSelectedPart (1));
+        }
+
         beginTest ("Dragging a shared boundary moves both regions");
         {
             CompEngine e;

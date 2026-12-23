@@ -47,7 +47,8 @@ L or loop icon                      Toggle range or loop song if none set
 Esc                                 Clear the loop and exit solo
 Right-click a comp block            Switch take, loop region or delete
 Drag a comp edge                    Adjust a join
-1-9 or Up / Down                    Change take in the current block
+1-9                                 Change take in the current block
+Up / Down                           Move the last swiped or clicked part to another take
 Left / Right                        Jump to the previous or next boundary
 Home / End                          Go to start or end
 Transport double arrows             Skip five seconds

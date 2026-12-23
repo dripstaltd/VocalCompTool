@@ -124,6 +124,16 @@ void CompLaneComponent::paint (juce::Graphics& g)
                                    viewStartSec * sr - (double) take->offsetSamples, samplesPerPixel);
     }
 
+    const auto part = engine.getSelectedPart();
+
+    if (part.length() > 0)
+    {
+        const float x1 = sampleToX (part.startSample);
+        const float x2 = sampleToX (part.endSample);
+        g.setColour (juce::Colours::white);
+        g.drawRect (juce::Rectangle<float> (x1, wave.getY() + 1.0f, juce::jmax (2.0f, x2 - x1), wave.getHeight() - 2.0f), 2.0f);
+    }
+
     MixcraftStyle::paintPlayhead (g, sampleToX ((int64_t) std::llround (playheadSec * sr)), wave.getY(), wave.getBottom());
 }
 
@@ -147,7 +157,11 @@ void CompLaneComponent::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         if (regionUnderMouse >= 0)
+        {
+            engine.selectRegion (regionUnderMouse);
+            repaint();
             showRegionMenu (regionUnderMouse);
+        }
         return;
     }
 
@@ -158,6 +172,12 @@ void CompLaneComponent::mouseDown (const juce::MouseEvent& e)
         dragging = edge;
         engine.beginEdgeDrag();
         return;
+    }
+
+    if (regionUnderMouse >= 0)
+    {
+        engine.selectRegion (regionUnderMouse);
+        repaint();
     }
 
     if (onSeek) onSeek (xToSample ((float) e.x));

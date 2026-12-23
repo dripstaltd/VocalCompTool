@@ -163,8 +163,9 @@ VocalCompAudioProcessorEditor::VocalCompAudioProcessorEditor (VocalCompAudioProc
     laneViewport.setViewedComponent (&laneContainer, false);
     laneViewport.setScrollBarsShown (true, false);
 
-    const bool insert = processorRef.getSaveTarget() == VocalCompAudioProcessor::SaveTarget::insert;
-    toolbar.projectButton.setVisible (insert);
+    const auto saveTarget = processorRef.getSaveTarget();
+    const bool insert = saveTarget == VocalCompAudioProcessor::SaveTarget::insert;
+    toolbar.projectButton.setVisible (insert || saveTarget == VocalCompAudioProcessor::SaveTarget::none);
     toolbar.projectButton.setWantsKeyboardFocus (false);
     toolbar.projectButton.setMouseClickGrabsKeyboardFocus (false);
     if (insert) setResizeLimits (1080, 600, 2600, 1600);
@@ -498,7 +499,13 @@ bool VocalCompAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 
     if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
     {
-        engine.stepTakeAt (editPos, code == juce::KeyPress::upKey ? -1 : 1);
+        const int direction = code == juce::KeyPress::upKey ? -1 : 1;
+
+        if (! engine.stepSelectedPart (direction))
+        {
+            engine.selectRegion (engine.getRegionIndexAt (editPos));
+            engine.stepSelectedPart (direction);
+        }
         return true;
     }
 

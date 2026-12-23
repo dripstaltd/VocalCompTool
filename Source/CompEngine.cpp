@@ -631,6 +631,7 @@ void CompEngine::swipeSelect (int takeIndex, int64_t startSample, int64_t endSam
     }
 
     next.push_back ({ takeIndex, startSample, endSample });
+    selectedPart = next.back();
 
     {
         const juce::ScopedLock sl (renderLock);
@@ -705,6 +706,7 @@ bool CompEngine::assignTakeAt (int64_t sample, int takeIndex)
     {
         const juce::ScopedLock sl (renderLock);
         regions[(size_t) ri].takeIndex = takeIndex;
+        selectedPart = regions[(size_t) ri];
         sortAndMergeRegions();
     }
 
@@ -722,6 +724,37 @@ bool CompEngine::stepTakeAt (int64_t sample, int direction)
 
     const int next = ((regions[(size_t) ri].takeIndex + direction) % n + n) % n;
     return assignTakeAt (sample, next);
+}
+
+void CompEngine::selectRegion (int index)
+{
+    if (juce::isPositiveAndBelow (index, (int) regions.size()))
+        selectedPart = regions[(size_t) index];
+}
+
+CompRegion CompEngine::getSelectedPart() const noexcept
+{
+    if (selectedPart.length() > 0)
+    {
+        const int ri = getRegionIndexAt (selectedPart.startSample);
+
+        if (ri >= 0 && regions[(size_t) ri].endSample >= selectedPart.endSample)
+            return { regions[(size_t) ri].takeIndex, selectedPart.startSample, selectedPart.endSample };
+    }
+
+    return {};
+}
+
+bool CompEngine::stepSelectedPart (int direction)
+{
+    const auto part = getSelectedPart();
+    const int n = (int) takes.size();
+
+    if (part.length() == 0 || n < 2)
+        return false;
+
+    swipeSelect (((part.takeIndex + direction) % n + n) % n, part.startSample, part.endSample);
+    return true;
 }
 
 void CompEngine::beginEdgeDrag()
@@ -765,6 +798,8 @@ void CompEngine::moveRegionEdge (int regionIndex, bool startEdge, int64_t newSam
 
             r.endSample = newSample;
         }
+
+        selectedPart = r;
     }
 
     notifyChanged();

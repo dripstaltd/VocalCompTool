@@ -140,6 +140,13 @@ public:
     /** Move the region under `sample` to the previous/next take. */
     bool stepTakeAt (int64_t sample, int direction);
 
+    /** Make a region the part that Up / Down moves. Swipes, take changes and edge drags also select. */
+    void selectRegion (int index);
+    /** The last swiped or selected part with its current take, or an empty region once it is gone. */
+    CompRegion getSelectedPart() const noexcept;
+    /** Move only the selected part to the previous/next take; neighbours keep theirs. */
+    bool stepSelectedPart (int direction);
+
     /** Call once when a boundary drag starts (records one undo step). */
     void beginEdgeDrag();
     /** Move a region edge; an abutting neighbour follows so no gap opens up. */
@@ -233,6 +240,7 @@ private:
 
     std::vector<Take> takes;
     std::vector<CompRegion> regions;
+    CompRegion selectedPart;
     BackingTrack backing;
     double sampleRate = 44100.0;
     std::atomic<int> crossfadeSamples { defaultCrossfadeSamples };

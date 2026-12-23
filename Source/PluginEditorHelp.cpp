@@ -204,7 +204,8 @@ void VocalCompAudioProcessorEditor::setUpHelp()
     lessons.push_back ({ "Keyboard shortcuts", "Click the timeline to focus Vocal Comp.",
         { "Space plays or stops. L toggles loop. Esc clears loop and solo.",
           "Home and End go to the limits. Left and Right jump to edits.",
-          "1 to 9 or Up and Down change the take in the current block.",
+          "1 to 9 change the take in the current block.",
+          "Up and Down move your last swiped or clicked part to another take.",
           "Delete removes a block. Ctrl+Z undoes and Ctrl+Y redoes.",
           "F fits the song. S toggles snap. F1 opens Learn." }, {}, stop::navigate });
 
